@@ -1835,3 +1835,137 @@ test('generates daily, weekly, and monthly visitor reports with search and CSV e
     await closeAll();
   }
 });
+
+test('complete end-to-end Visora lifecycle across auth, visitor, QR, security, feedback, SOS, parking, and reports', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    // 1. Health & DB connected
+    const health = await fetch(`${baseUrl}/health`);
+    assert.equal(health.status, 200);
+
+    // 2. Register Resident, Guard, Admin & Login all 3
+    async function regAndLogin(name, email, phone, role) {
+      const reg = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, phone, password: 'Password123', role }),
+      });
+      assert.equal(reg.status, 201);
+      assert.equal((await reg.json()).confirmed, true);
+
+      const login = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'Password123' }),
+      });
+      assert.equal(login.status, 200);
+      return login.json();
+    }
+
+    const resAuth = await regAndLogin('E2E Resident', 'e2e.res@visora.app', '9000000011', 'resident');
+    const guardAuth = await regAndLogin('E2E Guard', 'e2e.guard@visora.app', '9000000012', 'security_guard');
+    const adminAuth = await regAndLogin('E2E Admin', 'e2e.admin@visora.app', '9000000013', 'admin');
+
+    // 3. Resident pre-approves visitor -> approves with remarks -> generates unique QR
+    const createRes = await fetch(`${baseUrl}/api/visitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resAuth.token}` },
+      body: JSON.stringify({
+        visitorName: 'E2E Visitor',
+        phone: '9876543210',
+        flatNumber: 'A-101',
+        residentName: 'E2E Resident',
+        purpose: 'guest',
+        checkInNow: false,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const visitor = (await createRes.json()).visitor;
+
+    const appRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}/approve`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resAuth.token}` },
+      body: JSON.stringify({ remarks: 'E2E Approved' }),
+    });
+    assert.equal(appRes.status, 200);
+    const approved = (await appRes.json()).visitor;
+    assert.match(approved.qrToken, /^VISQR-/);
+
+    // 4. Guard scans QR -> checks in -> checks out -> duration computed
+    const qrRes = await fetch(`${baseUrl}/api/visitors/verify-qr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${guardAuth.token}` },
+      body: JSON.stringify({ qrToken: approved.qrToken }),
+    });
+    assert.equal(qrRes.status, 200);
+
+    const outRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-out`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${guardAuth.token}` },
+    });
+    assert.equal(outRes.status, 200);
+    assert.equal((await outRes.json()).visitor.status, 'checkedOut');
+
+    // 5. Security log, Feedback, SOS, Parking, Reports, and Dashboard Summary all reflect real data
+    const logs = await (
+      await fetch(`${baseUrl}/api/security/logs`, {
+        headers: { Authorization: `Bearer ${guardAuth.token}` },
+      })
+    ).json();
+    assert.ok(logs.count >= 2);
+
+    const fb = await fetch(`${baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resAuth.token}` },
+      body: JSON.stringify({
+        category: 'suggestion',
+        title: 'E2E Suggestion',
+        description: 'Add EV charger in Visitor Bay',
+      }),
+    });
+    assert.equal(fb.status, 201);
+
+    const sos = await fetch(`${baseUrl}/api/sos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resAuth.token}` },
+      body: JSON.stringify({ type: 'security', flatNumber: 'A-101', confirmedByUser: true }),
+    });
+    assert.equal(sos.status, 201);
+
+    const park = await fetch(`${baseUrl}/api/parking/P-V1`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminAuth.token}` },
+      body: JSON.stringify({ status: 'reserved', assignedFlat: 'A-101' }),
+    });
+    assert.equal(park.status, 200);
+
+    const report = await (await fetch(`${baseUrl}/api/reports/visitors?period=daily`)).json();
+    assert.equal(report.report.summary.totalVisitors, 1);
+    assert.equal(report.report.summary.checkedOut, 1);
+
+    const summary = await (await fetch(`${baseUrl}/api/dashboard/summary`)).json();
+    assert.equal(summary.summary.totalVisitors, 1);
+    assert.equal(summary.summary.checkedOut, 1);
+  } finally {
+    await closeAll();
+  }
+});
