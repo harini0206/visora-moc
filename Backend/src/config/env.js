@@ -28,6 +28,25 @@ function parseEnvFile(filePath) {
   }
 }
 
+function parsePositiveInt(rawValue, fallback) {
+  const parsed = Number.parseInt(rawValue ?? '', 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function validateMongoUri(uri) {
+  if (typeof uri !== 'string' || !uri.trim()) {
+    return { valid: false, error: 'MONGODB_URI is missing or empty.' };
+  }
+  const trimmed = uri.trim();
+  if (!trimmed.startsWith('mongodb://') && !trimmed.startsWith('mongodb+srv://')) {
+    return {
+      valid: false,
+      error: 'MONGODB_URI must start with "mongodb://" or "mongodb+srv://".',
+    };
+  }
+  return { valid: true, uri: trimmed };
+}
+
 export function loadConfig(envFilePath = path.join(BACKEND_ROOT, '.env')) {
   parseEnvFile(envFilePath);
 
@@ -36,17 +55,22 @@ export function loadConfig(envFilePath = path.join(BACKEND_ROOT, '.env')) {
     ? parsedPort
     : 4000;
 
-  const dataFileRaw = process.env.DATA_FILE || './data/visitors.json';
-  const dataFile = path.isAbsolute(dataFileRaw)
-    ? dataFileRaw
-    : path.resolve(BACKEND_ROOT, dataFileRaw);
-
   return {
     port,
     host: process.env.HOST || '127.0.0.1',
     nodeEnv: process.env.NODE_ENV || 'development',
     corsOrigin: process.env.CORS_ORIGIN || '*',
-    dataFile,
     strictPort: String(process.env.STRICT_PORT || 'false').toLowerCase() === 'true',
+    mongo: {
+      uri: process.env.MONGODB_URI ?? 'mongodb://127.0.0.1:27017/visora',
+      dbName: process.env.MONGODB_DB_NAME || 'visora',
+      connectTimeoutMS: parsePositiveInt(process.env.MONGODB_CONNECT_TIMEOUT_MS, 3000),
+      serverSelectionTimeoutMS: parsePositiveInt(
+        process.env.MONGODB_SERVER_SELECTION_TIMEOUT_MS,
+        3000,
+      ),
+      reconnectIntervalMS: parsePositiveInt(process.env.MONGODB_RECONNECT_INTERVAL_MS, 5000),
+      maxPoolSize: parsePositiveInt(process.env.MONGODB_MAX_POOL_SIZE, 10),
+    },
   };
 }

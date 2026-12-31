@@ -1,14 +1,26 @@
 import http from 'node:http';
 
 import { loadConfig } from './config/env.js';
-import { VisitorStore } from './services/visitorStore.js';
+import { MongoConnectionManager } from './db/mongoClient.js';
+import { MongoVisitorStore } from './services/mongoVisitorStore.js';
 import { createRequestHandler } from './app.js';
 import { findAvailablePort } from './utils/port.js';
 
 export async function startServer(overrides = {}) {
-  const config = { ...loadConfig(), ...overrides };
-  const store = new VisitorStore(config.dataFile);
-  await store.init();
+  const baseConfig = loadConfig();
+  const config = {
+    ...baseConfig,
+    ...overrides,
+    mongo: {
+      ...baseConfig.mongo,
+      ...(overrides.mongo || {}),
+    },
+  };
+
+  const dbManager = overrides.dbManager || new MongoConnectionManager(config.mongo);
+  await dbManager.connect();
+
+  const store = new MongoVisitorStore(dbManager);
 
   let activePort = await findAvailablePort(config.port, config.host, {
     strict: config.strictPort,
@@ -16,6 +28,7 @@ export async function startServer(overrides = {}) {
 
   const handler = createRequestHandler({
     config,
+    dbManager,
     store,
     getPort: () => activePort,
   });
@@ -32,19 +45,32 @@ export async function startServer(overrides = {}) {
     });
   });
 
-  return { server, config, store, port: activePort };
+  const closeAll = async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await dbManager.close();
+  };
+
+  return { server, config, dbManager, store, port: activePort, closeAll };
 }
 
 const isDirectRun = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'));
 if (isDirectRun) {
   startServer()
-    .then(({ server, config, port }) => {
+    .then(({ config, dbManager, port, closeAll }) => {
+      const dbStatus = dbManager.getStatus();
       console.log(`Visora backend listening at http://${config.host}:${port} (env=${config.nodeEnv})`);
+      console.log(
+        `Database status: ${dbStatus.status} (connected=${dbStatus.connected}, db=${dbStatus.dbName})`,
+      );
+      if (!dbStatus.connected && dbStatus.lastError) {
+        console.warn(`Database warning: ${dbStatus.lastError}`);
+      }
       console.log(`Health check: http://${config.host}:${port}/health`);
 
-      const shutdown = (signal) => {
+      const shutdown = async (signal) => {
         console.log(`Received ${signal}, shutting down Visora backend...`);
-        server.close(() => process.exit(0));
+        await closeAll();
+        process.exit(0);
       };
       process.on('SIGINT', () => shutdown('SIGINT'));
       process.on('SIGTERM', () => shutdown('SIGTERM'));

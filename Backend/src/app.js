@@ -1,6 +1,12 @@
 import { readJsonBody, sendJson } from './utils/http.js';
 
-export function createRequestHandler({ config, store, startedAt = Date.now(), getPort = () => config.port }) {
+export function createRequestHandler({
+  config,
+  dbManager,
+  store,
+  startedAt = Date.now(),
+  getPort = () => config.port,
+}) {
   return async function handleRequest(req, res) {
     const corsOrigin = config.corsOrigin;
 
@@ -18,8 +24,32 @@ export function createRequestHandler({ config, store, startedAt = Date.now(), ge
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
 
-      // Health checks
-      if (req.method === 'GET' && (pathname === '/health' || pathname === '/api/health')) {
+      // Health & database status checks (never return 200 when DB is disconnected)
+      if (
+        req.method === 'GET' &&
+        (pathname === '/health' || pathname === '/api/health' || pathname === '/api/db/status')
+      ) {
+        const dbReachable = await dbManager.ping();
+        const dbStatus = dbManager.getStatus();
+
+        if (!dbReachable || !dbStatus.connected) {
+          return sendJson(
+            res,
+            503,
+            {
+              status: 'degraded',
+              service: 'visora-backend',
+              env: config.nodeEnv,
+              port: getPort(),
+              uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+              timestamp: new Date().toISOString(),
+              error: 'Database is disconnected',
+              database: dbStatus,
+            },
+            corsOrigin,
+          );
+        }
+
         return sendJson(
           res,
           200,
@@ -30,10 +60,20 @@ export function createRequestHandler({ config, store, startedAt = Date.now(), ge
             port: getPort(),
             uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
             timestamp: new Date().toISOString(),
-            storage: {
-              ok: store.initialized,
-              totalVisitors: store.list().length,
-            },
+            database: dbStatus,
+          },
+          corsOrigin,
+        );
+      }
+
+      // Guard all visitor API routes when database is disconnected
+      if (pathname.startsWith('/api/visitors') && !dbManager.isConnected()) {
+        return sendJson(
+          res,
+          503,
+          {
+            error: 'Database is disconnected. Cannot process visitor request.',
+            database: dbManager.getStatus(),
           },
           corsOrigin,
         );
@@ -43,7 +83,7 @@ export function createRequestHandler({ config, store, startedAt = Date.now(), ge
       if (req.method === 'GET' && pathname === '/api/visitors') {
         const status = url.searchParams.get('status') || undefined;
         const q = url.searchParams.get('q') || undefined;
-        const visitors = store.list({ status, q });
+        const visitors = await store.list({ status, q });
         return sendJson(res, 200, { count: visitors.length, visitors }, corsOrigin);
       }
 
@@ -54,12 +94,12 @@ export function createRequestHandler({ config, store, startedAt = Date.now(), ge
         return sendJson(res, 201, { visitor: created }, corsOrigin);
       }
 
-      // Single visitor routes: /api/visitors/:id[/check-in|/check-out]
+      // Single visitor routes: /api/visitors/:id
       const singleMatch = pathname.match(/^\/api\/visitors\/([^/]+)$/);
       if (singleMatch) {
         const id = decodeURIComponent(singleMatch[1]);
         if (req.method === 'GET') {
-          const visitor = store.findById(id);
+          const visitor = await store.findById(id);
           if (!visitor) {
             return sendJson(res, 404, { error: 'Visitor not found' }, corsOrigin);
           }

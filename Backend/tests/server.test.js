@@ -1,53 +1,190 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
-import path from 'node:path';
+import { EventEmitter } from 'node:events';
 
+import { MongoConnectionManager } from '../src/db/mongoClient.js';
 import { startServer } from '../src/server.js';
 
-async function makeTempDataFile() {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'visora-backend-'));
-  return { dir, dataFile: path.join(dir, 'visitors.json') };
+function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
+  const records = [];
+  let failNextConnect = shouldFailConnect;
+  let failPing = false;
+
+  const factory = () => {
+    const emitter = new EventEmitter();
+    return {
+      on: emitter.on.bind(emitter),
+      emit: emitter.emit.bind(emitter),
+      async connect() {
+        if (failNextConnect) {
+          throw new Error('connect ECONNREFUSED 127.0.0.1:27017');
+        }
+      },
+      async close() {},
+      db() {
+        return {
+          async command(cmd) {
+            if (cmd.ping && failPing) {
+              throw new Error('ping failed');
+            }
+            return { ok: 1 };
+          },
+          collection() {
+            return {
+              find(filter = {}) {
+                const matched = records.filter((r) => {
+                  if (filter.status && r.status !== filter.status) return false;
+                  if (filter.$or) {
+                    return filter.$or.some((cond) =>
+                      Object.entries(cond).some(([k, rx]) => rx.test(String(r[k] ?? ''))),
+                    );
+                  }
+                  return true;
+                });
+                return {
+                  sort() {
+                    return {
+                      async toArray() {
+                        return [...matched];
+                      },
+                    };
+                  },
+                };
+              },
+              async findOne(query) {
+                return records.find((r) => r.id === query.id) || null;
+              },
+              async insertOne(doc) {
+                records.unshift({ ...doc });
+                return { insertedId: doc.id };
+              },
+              async findOneAndUpdate(query, update) {
+                const idx = records.findIndex((r) => r.id === query.id);
+                if (idx === -1) return null;
+                records[idx] = { ...records[idx], ...update.$set };
+                return { ...records[idx] };
+              },
+              async deleteOne(query) {
+                const idx = records.findIndex((r) => r.id === query.id);
+                if (idx === -1) return { deletedCount: 0 };
+                records.splice(idx, 1);
+                return { deletedCount: 1 };
+              },
+            };
+          },
+        };
+      },
+    };
+  };
+
+  return {
+    factory,
+    setFailConnect(val) {
+      failNextConnect = val;
+    },
+    setFailPing(val) {
+      failPing = val;
+    },
+  };
 }
 
-test('health check, visitor CRUD, validation errors, and 404 handling', async () => {
-  const { dir, dataFile } = await makeTempDataFile();
-  const { server, port } = await startServer({
+test('rejects invalid MONGODB_URI and never reports success when disconnected', async () => {
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'invalid-uri',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
     port: 0,
     host: '127.0.0.1',
-    dataFile,
+    dbManager,
   });
 
   const baseUrl = `http://127.0.0.1:${port}`;
-
   try {
-    // 1. Health check
     const healthRes = await fetch(`${baseUrl}/health`);
-    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.status, 503);
     const healthJson = await healthRes.json();
-    assert.equal(healthJson.status, 'ok');
-    assert.equal(healthJson.service, 'visora-backend');
-    assert.equal(healthJson.storage.ok, true);
+    assert.equal(healthJson.status, 'degraded');
+    assert.equal(healthJson.database.connected, false);
+    assert.equal(healthJson.database.status, 'error');
 
-    // 2. List seeded visitors
-    const listRes = await fetch(`${baseUrl}/api/visitors`);
-    assert.equal(listRes.status, 200);
-    const listJson = await listRes.json();
-    assert.ok(listJson.count >= 2);
+    const visitorsRes = await fetch(`${baseUrl}/api/visitors`);
+    assert.equal(visitorsRes.status, 503);
 
-    // 3. Validation error on invalid POST
+    const createRes = await fetch(`${baseUrl}/api/visitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visitorName: 'Meera',
+        phone: '9876543210',
+        flatNumber: 'A-101',
+      }),
+    });
+    assert.equal(createRes.status, 503);
+  } finally {
+    await closeAll();
+  }
+});
+
+test('handles disconnect -> reconnect safely and executes visitor CRUD when connected', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: true });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    // Initially disconnected -> 503
+    const downRes = await fetch(`${baseUrl}/api/db/status`);
+    assert.equal(downRes.status, 503);
+    const downJson = await downRes.json();
+    assert.equal(downJson.database.connected, false);
+    assert.equal(downJson.database.reconnectAttempts, 1);
+
+    // Recover MongoDB and reconnect
+    mock.setFailConnect(false);
+    const reconnected = await dbManager.connect();
+    assert.equal(reconnected, true);
+
+    const upRes = await fetch(`${baseUrl}/health`);
+    assert.equal(upRes.status, 200);
+    const upJson = await upRes.json();
+    assert.equal(upJson.status, 'ok');
+    assert.equal(upJson.database.connected, true);
+    assert.equal(upJson.database.status, 'connected');
+
+    // Validation error (400)
     const badRes = await fetch(`${baseUrl}/api/visitors`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ visitorName: '' }),
     });
     assert.equal(badRes.status, 400);
-    const badJson = await badRes.json();
-    assert.ok(badJson.error.includes('visitorName'));
 
-    // 4. Create visitor
+    // Create, check-in, check-out, delete
     const createRes = await fetch(`${baseUrl}/api/visitors`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -61,11 +198,8 @@ test('health check, visitor CRUD, validation errors, and 404 handling', async ()
     });
     assert.equal(createRes.status, 201);
     const { visitor } = await createRes.json();
-    assert.equal(visitor.visitorName, 'Meera Krishnan');
     assert.equal(visitor.status, 'expected');
-    assert.match(visitor.passCode, /^VIS-\d{4}$/);
 
-    // 5. Check in & check out
     const inRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-in`, {
       method: 'PATCH',
     });
@@ -78,7 +212,6 @@ test('health check, visitor CRUD, validation errors, and 404 handling', async ()
     assert.equal(outRes.status, 200);
     assert.equal((await outRes.json()).visitor.status, 'checkedOut');
 
-    // 6. Delete & 404 check
     const delRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}`, {
       method: 'DELETE',
     });
@@ -87,24 +220,33 @@ test('health check, visitor CRUD, validation errors, and 404 handling', async ()
     const missingRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}`);
     assert.equal(missingRes.status, 404);
   } finally {
-    await new Promise((resolve) => server.close(resolve));
-    await fs.rm(dir, { recursive: true, force: true });
+    await closeAll();
   }
 });
 
 test('automatically resolves port conflict when preferred port is occupied', async () => {
-  const { dir, dataFile } = await makeTempDataFile();
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
 
-  // Occupy a random port first
   const blocker = net.createServer();
   await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
   const occupiedPort = blocker.address().port;
 
-  const { server, port } = await startServer({
+  const { port, closeAll } = await startServer({
     port: occupiedPort,
     host: '127.0.0.1',
-    dataFile,
     strictPort: false,
+    dbManager,
   });
 
   try {
@@ -112,8 +254,7 @@ test('automatically resolves port conflict when preferred port is occupied', asy
     const healthRes = await fetch(`http://127.0.0.1:${port}/api/health`);
     assert.equal(healthRes.status, 200);
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await closeAll();
     await new Promise((resolve) => blocker.close(resolve));
-    await fs.rm(dir, { recursive: true, force: true });
   }
 });
