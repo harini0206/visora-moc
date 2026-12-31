@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/api_config.dart';
 import '../models/app_notification.dart';
+import '../models/security_models.dart';
 import '../models/visitor_entry.dart';
 
 class ApiException implements Exception {
@@ -250,6 +251,79 @@ class VisoraApiClient {
       throw const ApiException('Unable to mark notification as read.');
     }
     return AppNotification.fromJson(notif);
+  }
+
+  Future<List<SecurityAuditLog>> fetchSecurityLogs() async {
+    final response = await _sendWithRetry(
+      method: 'GET',
+      uri: ApiConfig.endpoint('/api/security/logs'),
+      maxRetries: ApiConfig.maxGetRetries,
+    );
+    final data = _decodeSuccessMap(response);
+    final list = data['logs'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(SecurityAuditLog.fromJson)
+        .toList();
+  }
+
+  Future<VisitorEntry> verifyVisitorGate({String? passCode, String? visitorId}) async {
+    final response = await _sendWithRetry(
+      method: 'POST',
+      uri: ApiConfig.endpoint('/api/security/verify'),
+      body: {
+        if (passCode != null && passCode.trim().isNotEmpty) 'passCode': passCode.trim(),
+        if (visitorId != null && visitorId.trim().isNotEmpty) 'visitorId': visitorId.trim(),
+      },
+      maxRetries: 0,
+    );
+    final data = _decodeSuccessMap(response);
+    final visitor = data['visitor'];
+    if (data['confirmed'] != true || visitor is! Map<String, dynamic>) {
+      throw const ApiException('Unable to confirm visitor verification.');
+    }
+    return VisitorEntry.fromJson(visitor);
+  }
+
+  Future<List<SuspiciousActivityReport>> fetchSuspiciousReports() async {
+    final response = await _sendWithRetry(
+      method: 'GET',
+      uri: ApiConfig.endpoint('/api/security/suspicious'),
+      maxRetries: ApiConfig.maxGetRetries,
+    );
+    final data = _decodeSuccessMap(response);
+    final list = data['reports'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(SuspiciousActivityReport.fromJson)
+        .toList();
+  }
+
+  Future<SuspiciousActivityReport> reportSuspiciousActivity({
+    required String title,
+    required String description,
+    required IncidentSeverity severity,
+    String flatNumber = '',
+    String visitorId = '',
+  }) async {
+    final response = await _sendWithRetry(
+      method: 'POST',
+      uri: ApiConfig.endpoint('/api/security/suspicious'),
+      body: {
+        'title': title.trim(),
+        'description': description.trim(),
+        'severity': severity.apiValue,
+        'flatNumber': flatNumber.trim(),
+        'visitorId': visitorId.trim(),
+      },
+      maxRetries: 0,
+    );
+    final data = _decodeSuccessMap(response);
+    final report = data['report'];
+    if (data['confirmed'] != true || report is! Map<String, dynamic>) {
+      throw const ApiException('Database did not confirm suspicious activity report.');
+    }
+    return SuspiciousActivityReport.fromJson(report);
   }
 
   Future<VisitorEntry> checkInVisitor(String id) async {

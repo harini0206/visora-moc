@@ -230,6 +230,41 @@ export const visoraApi = {
       maxRetries: 1,
       ...options,
     }),
+  listSecurityLogs: (token, options = {}) =>
+    requestWithRetry('/api/security/logs', {
+      method: 'GET',
+      token,
+      maxRetries: 1,
+      ...options,
+    }),
+  verifyVisitorGate: (payload, token, options = {}) =>
+    requestWithRetry('/api/security/verify', {
+      method: 'POST',
+      body: payload,
+      token,
+      maxRetries: 0,
+      ...options,
+    }),
+  listSuspiciousReports: (token, options = {}) =>
+    requestWithRetry('/api/security/suspicious', {
+      method: 'GET',
+      token,
+      maxRetries: 1,
+      ...options,
+    }),
+  reportSuspiciousActivity: async (payload, token, options = {}) => {
+    const data = await requestWithRetry('/api/security/suspicious', {
+      method: 'POST',
+      body: payload,
+      token,
+      maxRetries: 0,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.report?.id) {
+      throw new ApiError('Database did not confirm suspicious activity report.');
+    }
+    return data;
+  },
   registerAccount: async (payload, options = {}) => {
     const data = await requestWithRetry('/api/auth/register', {
       method: 'POST',

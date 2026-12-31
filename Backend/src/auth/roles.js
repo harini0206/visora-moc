@@ -13,6 +13,9 @@ export const ROLE_PERMISSIONS = {
     'visitors:create_walkin',
     'visitors:checkin',
     'visitors:checkout',
+    'security:verify',
+    'security:monitor',
+    'security:report',
   ]),
   admin: new Set([
     'visitors:read',
@@ -23,6 +26,9 @@ export const ROLE_PERMISSIONS = {
     'visitors:checkin',
     'visitors:checkout',
     'visitors:delete',
+    'security:verify',
+    'security:monitor',
+    'security:report',
     'admin:users',
   ]),
 };

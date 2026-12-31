@@ -6,6 +6,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/guide_screen.dart';
 import 'screens/history_screen.dart';
 import 'screens/register_visitor_screen.dart';
+import 'screens/security_guard_screen.dart';
 import 'theme/app_theme.dart';
 
 typedef RainWaterApp = VisoraApp;
@@ -72,6 +73,7 @@ class _VisoraAppState extends State<VisoraApp> {
             ),
             HistoryScreen(provider: _provider),
             GuideScreen(provider: _provider),
+            if (_provider.activeRole.canCheckInOut) SecurityGuardScreen(provider: _provider),
             if (_provider.activeRole.canAccessAdminPanel) AdminScreen(provider: _provider),
           ];
 
@@ -148,6 +150,12 @@ class _VisoraAppState extends State<VisoraApp> {
                             selectedIcon: Icon(Icons.apartment),
                             label: Text('Directory'),
                           ),
+                          if (_provider.activeRole.canCheckInOut)
+                            const NavigationRailDestination(
+                              icon: Icon(Icons.security_outlined),
+                              selectedIcon: Icon(Icons.security),
+                              label: Text('Security'),
+                            ),
                           if (_provider.activeRole.canAccessAdminPanel)
                             const NavigationRailDestination(
                               icon: Icon(Icons.admin_panel_settings_outlined),
@@ -203,6 +211,12 @@ class _VisoraAppState extends State<VisoraApp> {
                       selectedIcon: Icon(Icons.apartment),
                       label: 'Directory',
                     ),
+                    if (_provider.activeRole.canCheckInOut)
+                      const NavigationDestination(
+                        icon: Icon(Icons.security_outlined),
+                        selectedIcon: Icon(Icons.security),
+                        label: 'Security',
+                      ),
                     if (_provider.activeRole.canAccessAdminPanel)
                       const NavigationDestination(
                         icon: Icon(Icons.admin_panel_settings_outlined),

@@ -16,6 +16,7 @@ export function createRequestHandler({
   userStore,
   emailService,
   notificationService,
+  securityLogStore,
   startedAt = Date.now(),
   getPort = () => config.port,
 }) {
@@ -78,11 +79,12 @@ export function createRequestHandler({
         );
       }
 
-      // Guard all visitor, dashboard, notification, auth, and admin API routes when database is disconnected
+      // Guard all visitor, dashboard, notification, security, auth, and admin API routes when database is disconnected
       if (
         (pathname.startsWith('/api/visitors') ||
           pathname.startsWith('/api/dashboard') ||
           pathname.startsWith('/api/notifications') ||
+          pathname.startsWith('/api/security') ||
           pathname.startsWith('/api/auth') ||
           pathname.startsWith('/api/admin')) &&
         !dbManager.isConnected()
@@ -256,6 +258,128 @@ export function createRequestHandler({
         return sendJson(res, 200, { count: visitors.length, visitors }, corsOrigin);
       }
 
+      // Security Guard module routes (/api/security/*)
+      if (pathname.startsWith('/api/security')) {
+        let claims = null;
+        try {
+          claims = authenticateRequest(req, config.jwt.secret);
+        } catch {
+          claims = null;
+        }
+        if (!claims) {
+          return sendJson(
+            res,
+            401,
+            { error: 'Authentication required for security guard operations.' },
+            corsOrigin,
+          );
+        }
+        const role = claims.role || 'resident';
+        const actor = claims.email || claims.name || claims.sub || 'guard';
+
+        if (req.method === 'GET' && pathname === '/api/security/logs') {
+          if (!hasPermission(role, 'security:monitor')) {
+            return sendJson(
+              res,
+              403,
+              { error: `Access denied: ${role} role cannot view security logs.` },
+              corsOrigin,
+            );
+          }
+          const logs = securityLogStore ? await securityLogStore.listLogs() : [];
+          return sendJson(res, 200, { count: logs.length, logs }, corsOrigin);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/security/verify') {
+          if (!hasPermission(role, 'security:verify')) {
+            return sendJson(
+              res,
+              403,
+              { error: `Access denied: ${role} role cannot verify visitors.` },
+              corsOrigin,
+            );
+          }
+          const body = await readJsonBody(req);
+          const passCode = typeof body?.passCode === 'string' ? body.passCode.trim().toUpperCase() : '';
+          const visitorId = typeof body?.visitorId === 'string' ? body.visitorId.trim() : '';
+          const all = await store.list();
+          const target = all.find(
+            (v) =>
+              (visitorId && v.id === visitorId) ||
+              (passCode && v.passCode.toUpperCase() === passCode),
+          );
+          if (!target) {
+            return sendJson(res, 404, { error: 'Visitor pass not found for verification.' }, corsOrigin);
+          }
+          const log = securityLogStore
+            ? await securityLogStore.recordAction({
+                action: 'visitor_verified',
+                visitorId: target.id,
+                visitorName: target.visitorName,
+                flatNumber: target.flatNumber,
+                details: `Verified ${target.passCode} (${target.status})`,
+                performedBy: actor,
+                performedByRole: role,
+              })
+            : null;
+          return sendJson(
+            res,
+            200,
+            {
+              confirmed: true,
+              message: `Verified ${target.visitorName} (${target.passCode}).`,
+              visitor: target,
+              log,
+            },
+            corsOrigin,
+          );
+        }
+
+        if (req.method === 'GET' && pathname === '/api/security/suspicious') {
+          if (!hasPermission(role, 'security:monitor')) {
+            return sendJson(
+              res,
+              403,
+              { error: `Access denied: ${role} role cannot view suspicious reports.` },
+              corsOrigin,
+            );
+          }
+          const reports = securityLogStore ? await securityLogStore.listSuspiciousReports() : [];
+          return sendJson(res, 200, { count: reports.length, reports }, corsOrigin);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/security/suspicious') {
+          if (!hasPermission(role, 'security:report')) {
+            return sendJson(
+              res,
+              403,
+              { error: `Access denied: ${role} role cannot report suspicious activity.` },
+              corsOrigin,
+            );
+          }
+          const body = await readJsonBody(req);
+          const report = await securityLogStore.reportSuspicious({
+            title: body?.title,
+            description: body?.description,
+            severity: body?.severity,
+            flatNumber: body?.flatNumber,
+            visitorId: body?.visitorId,
+            reportedBy: actor,
+            reportedByRole: role,
+          });
+          return sendJson(
+            res,
+            201,
+            {
+              confirmed: true,
+              message: 'Suspicious activity reported and logged.',
+              report,
+            },
+            corsOrigin,
+          );
+        }
+      }
+
       // Admin-only routes: /api/admin/users and /api/admin/users/:id/role
       if (pathname.startsWith('/api/admin')) {
         let claims;
@@ -360,6 +484,17 @@ export function createRequestHandler({
         }
         const body = await readJsonBody(req);
         const verified = await store.verifyQrPass(body?.qrToken);
+        if (securityLogStore) {
+          await securityLogStore.recordAction({
+            action: 'qr_verified_checkin',
+            visitorId: verified.id,
+            visitorName: verified.visitorName,
+            flatNumber: verified.flatNumber,
+            details: `QR verified: ${verified.qrToken}`,
+            performedBy: claims.email || claims.name || claims.sub || 'guard',
+            performedByRole: claims.role || 'security_guard',
+          });
+        }
         return sendJson(
           res,
           200,
@@ -444,6 +579,19 @@ export function createRequestHandler({
         if (!updated) {
           return sendJson(res, 404, { error: 'Visitor not found' }, corsOrigin);
         }
+        if (securityLogStore) {
+          await securityLogStore.recordAction({
+            action: action === 'check-in' ? 'gate_checkin' : 'gate_checkout',
+            visitorId: updated.id,
+            visitorName: updated.visitorName,
+            flatNumber: updated.flatNumber,
+            details: action === 'check-in'
+              ? `Checked in (${updated.passCode})`
+              : `Checked out (${updated.visitDurationMinutes ?? 0}m)`,
+            performedBy: claims.email || claims.name || claims.sub || 'guard',
+            performedByRole: claims.role || 'security_guard',
+          });
+        }
         const notification = notificationService
           ? await notificationService.notify({
               type: action === 'approve' ? 'visitor_approved' : 'visitor_rejected',
@@ -495,6 +643,19 @@ export function createRequestHandler({
           : await store.checkOut(id);
         if (!updated) {
           return sendJson(res, 404, { error: 'Visitor not found' }, corsOrigin);
+        }
+        if (securityLogStore) {
+          await securityLogStore.recordAction({
+            action: action === 'check-in' ? 'gate_checkin' : 'gate_checkout',
+            visitorId: updated.id,
+            visitorName: updated.visitorName,
+            flatNumber: updated.flatNumber,
+            details: action === 'check-in'
+              ? `Checked in (${updated.passCode})`
+              : `Checked out (${updated.visitDurationMinutes ?? 0}m)`,
+            performedBy: claims.email || claims.name || claims.sub || 'guard',
+            performedByRole: claims.role || 'security_guard',
+          });
         }
         const notification =
           action === 'check-out' && notificationService

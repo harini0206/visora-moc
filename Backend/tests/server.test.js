@@ -13,6 +13,8 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
     visitors: [],
     users: [],
     notifications: [],
+    security_logs: [],
+    suspicious_reports: [],
   };
   let failNextConnect = shouldFailConnect;
   let failPing = false;
@@ -1326,6 +1328,128 @@ test('emits notifications for request, approval, rejection, and check-out and ha
     });
     assert.equal(readRes.status, 200);
     assert.equal((await readRes.json()).notification.read, true);
+  } finally {
+    await closeAll();
+  }
+});
+
+test('security guard module verifies visitors, logs every action with user+timestamp, and reports suspicious activity', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    async function createAndLogin(name, email, phone, role) {
+      await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, phone, password: 'Password123', role }),
+      });
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'Password123' }),
+      });
+      return res.json();
+    }
+
+    const resAuth = await createAndLogin('Res', 'sres@visora.app', '9911111111', 'resident');
+    const guardAuth = await createAndLogin('Guard', 'sguard@visora.app', '9911111112', 'security_guard');
+
+    const v1 = (
+      await (
+        await fetch(`${baseUrl}/api/visitors`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitorName: 'Audit Guest',
+            phone: '9876543210',
+            flatNumber: 'A-101',
+            residentName: 'Res',
+            purpose: 'guest',
+            checkInNow: false,
+          }),
+        })
+      ).json()
+    ).visitor;
+
+    // 1. Resident blocked from security guard endpoints (403)
+    const resVerify = await fetch(`${baseUrl}/api/security/verify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resAuth.token}`,
+      },
+      body: JSON.stringify({ passCode: v1.passCode }),
+    });
+    assert.equal(resVerify.status, 403);
+
+    // 2. Guard verifies visitor -> audit log recorded with guard email & timestamp
+    const guardVerify = await fetch(`${baseUrl}/api/security/verify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${guardAuth.token}`,
+      },
+      body: JSON.stringify({ passCode: v1.passCode }),
+    });
+    assert.equal(guardVerify.status, 200);
+    const verifyJson = await guardVerify.json();
+    assert.equal(verifyJson.log.action, 'visitor_verified');
+    assert.equal(verifyJson.log.performedBy, 'sguard@visora.app');
+    assert.ok(verifyJson.log.timestamp);
+
+    // 3. Guard checks in & reports suspicious activity -> all recorded with guard + timestamp
+    await fetch(`${baseUrl}/api/visitors/${v1.id}/check-in`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${guardAuth.token}` },
+    });
+
+    const reportRes = await fetch(`${baseUrl}/api/security/suspicious`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${guardAuth.token}`,
+      },
+      body: JSON.stringify({
+        title: 'Tailgating attempt',
+        description: 'Unregistered bike followed car at North Gate',
+        severity: 'high',
+        flatNumber: 'A-101',
+      }),
+    });
+    assert.equal(reportRes.status, 201);
+    const reportJson = await reportRes.json();
+    assert.equal(reportJson.report.reportedBy, 'sguard@visora.app');
+    assert.ok(reportJson.report.createdAt);
+
+    // 4. Verify all security logs are recorded
+    const logsRes = await fetch(`${baseUrl}/api/security/logs`, {
+      headers: { Authorization: `Bearer ${guardAuth.token}` },
+    });
+    assert.equal(logsRes.status, 200);
+    const logsJson = await logsRes.json();
+    assert.equal(logsJson.count, 3); // visitor_verified, gate_checkin, suspicious_report
+    for (const log of logsJson.logs) {
+      assert.equal(log.performedBy, 'sguard@visora.app');
+      assert.ok(log.timestamp);
+    }
   } finally {
     await closeAll();
   }

@@ -41,6 +41,14 @@ export default function App() {
   });
   const [notifError, setNotifError] = useState('');
 
+  const [secPassCode, setSecPassCode] = useState('');
+  const [secVerifyStatus, setSecVerifyStatus] = useState(null);
+  const [secTitle, setSecTitle] = useState('');
+  const [secDesc, setSecDesc] = useState('');
+  const [secSeverity, setSecSeverity] = useState('medium');
+  const [secReportStatus, setSecReportStatus] = useState(null);
+  const [securityLogs, setSecurityLogs] = useState([]);
+
   const [acctName, setAcctName] = useState('');
   const [acctEmail, setAcctEmail] = useState('');
   const [acctPhone, setAcctPhone] = useState('');
@@ -255,6 +263,53 @@ export default function App() {
     }
   }
 
+  async function refreshSecurityLogs(tokenOverride) {
+    const tok = tokenOverride || authSession?.token;
+    if (!tok) return;
+    try {
+      const data = await visoraApi.listSecurityLogs(tok);
+      setSecurityLogs(data.logs || []);
+    } catch {
+      // Ignore if role lacks permission
+    }
+  }
+
+  async function handleSecurityVerify(e) {
+    e.preventDefault();
+    setSecVerifyStatus(null);
+    try {
+      const res = await visoraApi.verifyVisitorGate(
+        { passCode: secPassCode.trim() },
+        authSession?.token,
+      );
+      setSecVerifyStatus({ ok: true, message: res.message });
+      setSecPassCode('');
+      await refreshSecurityLogs();
+    } catch (err) {
+      setSecVerifyStatus({ ok: false, message: err.message });
+    }
+  }
+
+  async function handleSuspiciousReport(e) {
+    e.preventDefault();
+    setSecReportStatus(null);
+    try {
+      const res = await visoraApi.reportSuspiciousActivity(
+        { title: secTitle.trim(), description: secDesc.trim(), severity: secSeverity },
+        authSession?.token,
+      );
+      setSecReportStatus({
+        ok: true,
+        message: `${res.message} (${res.report.reportedBy})`,
+      });
+      setSecTitle('');
+      setSecDesc('');
+      await refreshSecurityLogs();
+    } catch (err) {
+      setSecReportStatus({ ok: false, message: err.message });
+    }
+  }
+
   async function handleResetPassword(e) {
     e.preventDefault();
     setResetStatus(null);
@@ -300,6 +355,53 @@ export default function App() {
       }
     } catch {
       setNotifError('Unable to request notification permission safely.');
+    }
+  }
+
+  async function refreshSecurityLogs(tokenOverride) {
+    const tok = tokenOverride || authSession?.token;
+    if (!tok) return;
+    try {
+      const data = await visoraApi.listSecurityLogs(tok);
+      setSecurityLogs(data.logs || []);
+    } catch {
+      // Ignore if role lacks permission
+    }
+  }
+
+  async function handleSecurityVerify(e) {
+    e.preventDefault();
+    setSecVerifyStatus(null);
+    try {
+      const res = await visoraApi.verifyVisitorGate(
+        { passCode: secPassCode.trim() },
+        authSession?.token,
+      );
+      setSecVerifyStatus({ ok: true, message: res.message });
+      setSecPassCode('');
+      await refreshSecurityLogs();
+    } catch (err) {
+      setSecVerifyStatus({ ok: false, message: err.message });
+    }
+  }
+
+  async function handleSuspiciousReport(e) {
+    e.preventDefault();
+    setSecReportStatus(null);
+    try {
+      const res = await visoraApi.reportSuspiciousActivity(
+        { title: secTitle.trim(), description: secDesc.trim(), severity: secSeverity },
+        authSession?.token,
+      );
+      setSecReportStatus({
+        ok: true,
+        message: `${res.message} (${res.report.reportedBy})`,
+      });
+      setSecTitle('');
+      setSecDesc('');
+      await refreshSecurityLogs();
+    } catch (err) {
+      setSecReportStatus({ ok: false, message: err.message });
     }
   }
 
@@ -566,6 +668,63 @@ export default function App() {
               {qrStatus.message}
             </p>
           )}
+        </div>
+      )}
+
+      {(authSession?.user?.role === 'security_guard' || authSession?.user?.role === 'admin') && (
+        <div className="card">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <h3 style={{ margin: 0 }}>Security Guard Module</h3>
+            <button type="button" onClick={() => refreshSecurityLogs()}>
+              Load Audit Logs ({securityLogs.length})
+            </button>
+          </div>
+          <form className="row" onSubmit={handleSecurityVerify} style={{ marginTop: 12 }}>
+            <input
+              placeholder="Verify Pass Code (VIS-...)"
+              value={secPassCode}
+              onChange={(e) => setSecPassCode(e.target.value)}
+              required
+            />
+            <button type="submit">Verify Visitor</button>
+          </form>
+          {secVerifyStatus && (
+            <p className={secVerifyStatus.ok ? 'status-ok' : 'status-err'}>
+              {secVerifyStatus.message}
+            </p>
+          )}
+          <form className="row" onSubmit={handleSuspiciousReport} style={{ marginTop: 12 }}>
+            <input
+              placeholder="Suspicious Activity Title"
+              value={secTitle}
+              onChange={(e) => setSecTitle(e.target.value)}
+              required
+            />
+            <input
+              placeholder="Description"
+              value={secDesc}
+              onChange={(e) => setSecDesc(e.target.value)}
+              required
+            />
+            <select value={secSeverity} onChange={(e) => setSecSeverity(e.target.value)}>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+            <button type="submit" className="danger">
+              Report Incident
+            </button>
+          </form>
+          {secReportStatus && (
+            <p className={secReportStatus.ok ? 'status-ok' : 'status-err'}>
+              {secReportStatus.message}
+            </p>
+          )}
+          {securityLogs.slice(0, 5).map((log) => (
+            <div key={log.id} style={{ padding: '6px 0', fontSize: 13 }}>
+              <strong>{log.action}</strong> — {log.details} • By {log.performedBy} ({log.timestamp})
+            </div>
+          ))}
         </div>
       )}
 

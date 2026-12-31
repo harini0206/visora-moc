@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/api_config.dart';
 import '../models/app_notification.dart';
+import '../models/security_models.dart';
 import '../models/user_session.dart';
 import '../models/visitor_entry.dart';
 import '../services/api_client.dart';
@@ -27,6 +28,8 @@ class VisitorProvider extends ChangeNotifier {
 
   final List<VisitorEntry> _visitors = [];
   final List<AppNotification> _notifications = [];
+  final List<SecurityAuditLog> _securityLogs = [];
+  final List<SuspiciousActivityReport> _suspiciousReports = [];
   String? _lastNotificationStatus;
   bool _isLoading = true;
   bool _isTestingConnection = false;
@@ -64,7 +67,141 @@ class VisitorProvider extends ChangeNotifier {
 
   List<VisitorEntry> get allVisitors => List.unmodifiable(_visitors);
   List<AppNotification> get notifications => List.unmodifiable(_notifications);
+  List<SecurityAuditLog> get securityLogs => List.unmodifiable(_securityLogs);
+  List<SuspiciousActivityReport> get suspiciousReports => List.unmodifiable(_suspiciousReports);
   int get unreadNotificationCount => _notifications.where((n) => !n.read).length;
+
+  String get _actorIdentity =>
+      _session?.email ?? _session?.name ?? '${activeRole.label} (Gate Desk)';
+
+  void _recordSecurityAudit({
+    required String action,
+    String visitorId = '',
+    String visitorName = '',
+    String flatNumber = '',
+    String details = '',
+  }) {
+    final now = DateTime.now();
+    _securityLogs.insert(
+      0,
+      SecurityAuditLog(
+        id: 'sec-${now.microsecondsSinceEpoch}',
+        action: action,
+        performedBy: _actorIdentity,
+        performedByRole: activeRole.apiValue,
+        timestamp: now,
+        visitorId: visitorId,
+        visitorName: visitorName,
+        flatNumber: flatNumber,
+        details: details,
+      ),
+    );
+  }
+
+  Future<VisitorEntry> verifyVisitorPass(String rawPassCode) async {
+    if (!activeRole.canCheckInOut) {
+      throw const ApiException('Access denied: only security guards or admins can verify passes.');
+    }
+    final code = rawPassCode.trim().toUpperCase();
+    if (code.isEmpty) {
+      throw const ApiException('Enter a gate pass code (e.g. VIS-4821).');
+    }
+
+    if (useRemoteBackend) {
+      final verified = await _apiClient.verifyVisitorGate(passCode: code);
+      await refreshSecurityData();
+      return verified;
+    }
+
+    final idx = _visitors.indexWhere((v) => v.passCode.toUpperCase() == code);
+    if (idx == -1) {
+      throw const ApiException('Visitor pass not found for verification.');
+    }
+    final target = _visitors[idx];
+    _recordSecurityAudit(
+      action: 'visitor_verified',
+      visitorId: target.id,
+      visitorName: target.visitorName,
+      flatNumber: target.flatNumber,
+      details: 'Verified ${target.passCode} (${target.status.label})',
+    );
+    notifyListeners();
+    return target;
+  }
+
+  Future<SuspiciousActivityReport> reportSuspiciousActivity({
+    required String title,
+    required String description,
+    required IncidentSeverity severity,
+    String flatNumber = '',
+    String visitorId = '',
+  }) async {
+    if (!activeRole.canCheckInOut) {
+      throw const ApiException('Access denied: only security guards or admins can report incidents.');
+    }
+    final cleanTitle = title.trim();
+    final cleanDesc = description.trim();
+    if (cleanTitle.length < 3) {
+      throw const ApiException('Incident title must be at least 3 characters.');
+    }
+    if (cleanDesc.length < 5) {
+      throw const ApiException('Incident description must be at least 5 characters.');
+    }
+
+    if (useRemoteBackend) {
+      final created = await _apiClient.reportSuspiciousActivity(
+        title: cleanTitle,
+        description: cleanDesc,
+        severity: severity,
+        flatNumber: flatNumber,
+        visitorId: visitorId,
+      );
+      await refreshSecurityData();
+      return created;
+    }
+
+    final now = DateTime.now();
+    final report = SuspiciousActivityReport(
+      id: 'rep-${now.microsecondsSinceEpoch}',
+      title: cleanTitle,
+      description: cleanDesc,
+      severity: severity,
+      reportedBy: _actorIdentity,
+      reportedByRole: activeRole.apiValue,
+      createdAt: now,
+      flatNumber: flatNumber.trim().toUpperCase(),
+      visitorId: visitorId,
+    );
+    _suspiciousReports.insert(0, report);
+    _recordSecurityAudit(
+      action: 'suspicious_report',
+      visitorId: visitorId,
+      flatNumber: report.flatNumber,
+      details: '[${severity.label.toUpperCase()}] $cleanTitle',
+    );
+    notifyListeners();
+    return report;
+  }
+
+  Future<void> refreshSecurityData() async {
+    if (!useRemoteBackend) return;
+    try {
+      final results = await Future.wait<Object>([
+        _apiClient.fetchSecurityLogs(),
+        _apiClient.fetchSuspiciousReports(),
+      ]);
+      _securityLogs
+        ..clear()
+        ..addAll(results[0] as List<SecurityAuditLog>);
+      _suspiciousReports
+        ..clear()
+        ..addAll(results[1] as List<SuspiciousActivityReport>);
+      notifyListeners();
+    } on ApiException catch (e) {
+      _lastError = e.message;
+      notifyListeners();
+    }
+  }
   NotificationPermissionState get notificationPermission => _notificationService.permission;
   String? get lastNotificationStatus => _lastNotificationStatus;
 
@@ -432,6 +569,13 @@ class VisitorProvider extends ChangeNotifier {
       checkInTime: now,
     );
     _visitors[index] = updated;
+    _recordSecurityAudit(
+      action: 'qr_verified_checkin',
+      visitorId: updated.id,
+      visitorName: updated.visitorName,
+      flatNumber: updated.flatNumber,
+      details: 'QR verified: ${updated.qrToken}',
+    );
     notifyListeners();
     await _storage.saveVisitors(_visitors);
     return updated;
@@ -506,6 +650,13 @@ class VisitorProvider extends ChangeNotifier {
       status: VisitorStatus.checkedIn,
       checkInTime: DateTime.now(),
     );
+    _recordSecurityAudit(
+      action: 'gate_checkin',
+      visitorId: current.id,
+      visitorName: current.visitorName,
+      flatNumber: current.flatNumber,
+      details: 'Checked in (${current.passCode})',
+    );
     notifyListeners();
     await _storage.saveVisitors(_visitors);
   }
@@ -554,6 +705,13 @@ class VisitorProvider extends ChangeNotifier {
       message: '${current.visitorName} checked out from Flat ${current.flatNumber} (${safeMinutes}m).',
       visitorId: current.id,
       flatNumber: current.flatNumber,
+    );
+    _recordSecurityAudit(
+      action: 'gate_checkout',
+      visitorId: current.id,
+      visitorName: current.visitorName,
+      flatNumber: current.flatNumber,
+      details: 'Checked out (${safeMinutes}m)',
     );
     notifyListeners();
     await _storage.saveVisitors(_visitors);

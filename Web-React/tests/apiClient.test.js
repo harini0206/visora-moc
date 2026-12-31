@@ -384,3 +384,40 @@ test('listNotifications and markNotificationRead handle delivery statuses safely
   });
   assert.equal(marked.notification.read, true);
 });
+
+test('security guard API verifies visitors and reports suspicious activity with DB confirmation', async () => {
+  const verified = await visoraApi.verifyVisitorGate(
+    { passCode: 'VIS-4821' },
+    'guard-token',
+    {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            confirmed: true,
+            message: 'Verified Aarav Sharma (VIS-4821).',
+            visitor: { id: 'v1' },
+            log: { action: 'visitor_verified', performedBy: 'guard@visora.app' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    },
+  );
+  assert.equal(verified.confirmed, true);
+
+  const reported = await visoraApi.reportSuspiciousActivity(
+    { title: 'Tailgating', description: 'Bike at gate', severity: 'high' },
+    'guard-token',
+    {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            confirmed: true,
+            message: 'Suspicious activity reported and logged.',
+            report: { id: 'r1', reportedBy: 'guard@visora.app', severity: 'high' },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+    },
+  );
+  assert.equal(reported.report.reportedBy, 'guard@visora.app');
+});

@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rainwater_calculator/app.dart';
 import 'package:rainwater_calculator/core/api_config.dart';
 import 'package:rainwater_calculator/models/app_notification.dart';
+import 'package:rainwater_calculator/models/security_models.dart';
 import 'package:rainwater_calculator/models/user_session.dart';
 import 'package:rainwater_calculator/models/visitor_entry.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
@@ -18,6 +19,7 @@ import 'package:rainwater_calculator/screens/forgot_password_screen.dart';
 import 'package:rainwater_calculator/screens/login_screen.dart';
 import 'package:rainwater_calculator/screens/notifications_screen.dart';
 import 'package:rainwater_calculator/screens/qr_scanner_screen.dart';
+import 'package:rainwater_calculator/screens/security_guard_screen.dart';
 import 'package:rainwater_calculator/screens/visitor_detail_screen.dart';
 import 'package:rainwater_calculator/services/api_client.dart';
 import 'package:rainwater_calculator/widgets/visitor_card.dart';
@@ -506,5 +508,46 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: NotificationsScreen(provider: provider)));
     expect(find.text('Permission: Denied'), findsOneWidget);
     expect(find.textContaining('Permission Denied'), findsAtLeastNWidgets(1));
+  });
+
+  testWidgets('SecurityGuardScreen blocks resident, verifies pass, and logs suspicious activity with user+timestamp',
+      (tester) async {
+    final provider = VisitorProvider();
+    await provider.init();
+
+    // 1. Resident is blocked
+    provider.setPreviewRole(UserRole.resident);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SecurityGuardScreen(provider: provider))));
+    expect(find.text('Security Access Required (403)'), findsOneWidget);
+
+    // 2. Security guard can verify pass and report suspicious activity
+    provider.setSession(
+      const UserSession(
+        token: 'tok',
+        id: 'g1',
+        name: 'Guard Kumar',
+        email: 'guard@visora.app',
+        role: UserRole.securityGuard,
+      ),
+    );
+
+    final seededCode = provider.allVisitors.first.passCode;
+    await provider.verifyVisitorPass(seededCode);
+    await provider.reportSuspiciousActivity(
+      title: 'Gate Tailgating',
+      description: 'Unverified scooter entered behind cab',
+      severity: IncidentSeverity.high,
+      flatNumber: 'B-102',
+    );
+
+    expect(provider.securityLogs.length, 2);
+    expect(provider.securityLogs.first.performedBy, 'guard@visora.app');
+    expect(provider.suspiciousReports.first.reportedBy, 'guard@visora.app');
+
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SecurityGuardScreen(provider: provider))));
+    expect(find.text('Security Guard Desk'), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('guard@visora.app'), findsAtLeastNWidgets(1));
   });
 }
