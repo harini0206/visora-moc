@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../core/api_config.dart';
 import '../models/app_notification.dart';
 import '../models/feedback_entry.dart';
+import '../models/parking_slot.dart';
 import '../models/security_models.dart';
 import '../models/sos_alert.dart';
 import '../models/visitor_entry.dart';
@@ -451,6 +452,46 @@ class VisoraApiClient {
       throw const ApiException('Database did not confirm SOS status update.');
     }
     return SosAlert.fromJson(alert);
+  }
+
+  Future<List<ParkingSlot>> fetchParkingSlots() async {
+    final response = await _sendWithRetry(
+      method: 'GET',
+      uri: ApiConfig.endpoint('/api/parking'),
+      maxRetries: ApiConfig.maxGetRetries,
+    );
+    final data = _decodeSuccessMap(response);
+    final list = data['slots'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(ParkingSlot.fromJson)
+        .toList();
+  }
+
+  Future<ParkingSlot> updateParkingSlot({
+    required String slotId,
+    required ParkingStatus status,
+    String vehicleNumber = '',
+    String assignedFlat = '',
+    String notes = '',
+  }) async {
+    final response = await _sendWithRetry(
+      method: 'PATCH',
+      uri: ApiConfig.endpoint('/api/parking/$slotId'),
+      body: {
+        'status': status.apiValue,
+        'vehicleNumber': vehicleNumber.trim(),
+        'assignedFlat': assignedFlat.trim(),
+        'notes': notes.trim(),
+      },
+      maxRetries: 1,
+    );
+    final data = _decodeSuccessMap(response);
+    final slot = data['slot'];
+    if (data['confirmed'] != true || slot is! Map<String, dynamic>) {
+      throw const ApiException('Database did not confirm parking slot update.');
+    }
+    return ParkingSlot.fromJson(slot);
   }
 
   Future<VisitorEntry> checkInVisitor(String id) async {

@@ -10,6 +10,7 @@ import 'package:rainwater_calculator/app.dart';
 import 'package:rainwater_calculator/core/api_config.dart';
 import 'package:rainwater_calculator/models/app_notification.dart';
 import 'package:rainwater_calculator/models/feedback_entry.dart';
+import 'package:rainwater_calculator/models/parking_slot.dart';
 import 'package:rainwater_calculator/models/security_models.dart';
 import 'package:rainwater_calculator/models/sos_alert.dart';
 import 'package:rainwater_calculator/models/user_session.dart';
@@ -21,6 +22,7 @@ import 'package:rainwater_calculator/screens/feedback_screen.dart';
 import 'package:rainwater_calculator/screens/forgot_password_screen.dart';
 import 'package:rainwater_calculator/screens/login_screen.dart';
 import 'package:rainwater_calculator/screens/notifications_screen.dart';
+import 'package:rainwater_calculator/screens/parking_screen.dart';
 import 'package:rainwater_calculator/screens/qr_scanner_screen.dart';
 import 'package:rainwater_calculator/screens/security_guard_screen.dart';
 import 'package:rainwater_calculator/screens/sos_screen.dart';
@@ -627,5 +629,29 @@ void main() {
     await tester.drag(find.byType(ListView), const Offset(0, 200));
     await tester.pumpAndSettle();
     expect(find.textContaining('SOS Alert Submitted Successfully!'), findsOneWidget);
+  });
+
+  testWidgets('ParkingScreen shows available/occupied/reserved counts and updates slot changes',
+      (tester) async {
+    final provider = VisitorProvider();
+    await provider.init();
+
+    expect(provider.availableParkingCount, 2);
+    expect(provider.occupiedParkingCount, 1);
+    expect(provider.reservedParkingCount, 1);
+
+    await provider.updateParkingSlot(
+      slotId: 'P-A1',
+      status: ParkingStatus.reserved,
+      assignedFlat: 'A-101',
+      vehicleNumber: 'TN 37 ZZ 9999',
+    );
+
+    expect(provider.availableParkingCount, 1);
+    expect(provider.reservedParkingCount, 2);
+
+    await tester.pumpWidget(MaterialApp(home: ParkingScreen(provider: provider)));
+    expect(find.text('Community Parking Spaces'), findsOneWidget);
+    expect(find.textContaining('P-A1 (Block A) • Reserved'), findsOneWidget);
   });
 }

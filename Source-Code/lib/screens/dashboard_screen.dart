@@ -8,6 +8,7 @@ import 'create_account_screen.dart';
 import 'feedback_screen.dart';
 import 'login_screen.dart';
 import 'notifications_screen.dart';
+import 'parking_screen.dart';
 import 'qr_scanner_screen.dart';
 import 'sos_screen.dart';
 
@@ -236,6 +237,22 @@ class DashboardScreen extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.feedback_outlined),
                     label: const Text('Feedback'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => ParkingScreen(provider: provider),
+                        ),
+                      );
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white54),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                    icon: const Icon(Icons.local_parking),
+                    label: const Text('Parking'),
                   ),
                   FilledButton.icon(
                     onPressed: () {

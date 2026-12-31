@@ -10,6 +10,8 @@ export const ROLE_PERMISSIONS = {
     'feedback:read',
     'sos:trigger',
     'sos:read',
+    'parking:read',
+    'parking:update',
   ]),
   security_guard: new Set([
     'visitors:read',
@@ -25,6 +27,8 @@ export const ROLE_PERMISSIONS = {
     'sos:trigger',
     'sos:read',
     'sos:manage',
+    'parking:read',
+    'parking:update',
   ]),
   admin: new Set([
     'visitors:read',
@@ -44,6 +48,8 @@ export const ROLE_PERMISSIONS = {
     'sos:trigger',
     'sos:read',
     'sos:manage',
+    'parking:read',
+    'parking:update',
     'admin:users',
   ]),
 };

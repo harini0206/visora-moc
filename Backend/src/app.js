@@ -20,6 +20,7 @@ export function createRequestHandler({
   securityLogStore,
   feedbackStore,
   sosStore,
+  parkingStore,
   startedAt = Date.now(),
   getPort = () => config.port,
 }) {
@@ -90,6 +91,7 @@ export function createRequestHandler({
           pathname.startsWith('/api/security') ||
           pathname.startsWith('/api/feedback') ||
           pathname.startsWith('/api/sos') ||
+          pathname.startsWith('/api/parking') ||
           pathname.startsWith('/api/auth') ||
           pathname.startsWith('/api/admin')) &&
         !dbManager.isConnected()
@@ -261,6 +263,65 @@ export function createRequestHandler({
         const toDate = url.searchParams.get('toDate') || undefined;
         const visitors = await store.list({ status, q, fromDate, toDate });
         return sendJson(res, 200, { count: visitors.length, visitors }, corsOrigin);
+      }
+
+      // Parking Management routes (/api/parking)
+      if (pathname.startsWith('/api/parking')) {
+        if (req.method === 'GET' && pathname === '/api/parking') {
+          const status = url.searchParams.get('status') || undefined;
+          const result = parkingStore
+            ? await parkingStore.list({ status })
+            : { summary: { total: 0, available: 0, occupied: 0, reserved: 0 }, slots: [] };
+          return sendJson(res, 200, result, corsOrigin);
+        }
+
+        const slotMatch = pathname.match(/^\/api\/parking\/([^/]+)$/);
+        if (slotMatch && req.method === 'PATCH') {
+          let claims = null;
+          try {
+            claims = authenticateRequest(req, config.jwt.secret);
+          } catch {
+            claims = null;
+          }
+          if (!claims) {
+            return sendJson(
+              res,
+              401,
+              { error: 'Authentication required to update parking spaces.' },
+              corsOrigin,
+            );
+          }
+          const role = claims.role || 'resident';
+          if (!hasPermission(role, 'parking:update')) {
+            return sendJson(
+              res,
+              403,
+              { error: `Access denied: ${role} role cannot update parking spaces.` },
+              corsOrigin,
+            );
+          }
+          const body = await readJsonBody(req);
+          const updated = await parkingStore.updateSlot(decodeURIComponent(slotMatch[1]), {
+            status: body?.status,
+            vehicleNumber: body?.vehicleNumber,
+            assignedFlat: body?.assignedFlat,
+            notes: body?.notes,
+            updatedBy: claims.email || claims.name || claims.sub || 'user',
+          });
+          if (!updated) {
+            return sendJson(res, 404, { error: 'Parking slot not found.' }, corsOrigin);
+          }
+          return sendJson(
+            res,
+            200,
+            {
+              confirmed: true,
+              message: `Parking slot ${updated.slotId} updated to ${updated.status}.`,
+              slot: updated,
+            },
+            corsOrigin,
+          );
+        }
       }
 
       // Emergency SOS routes (/api/sos)

@@ -324,6 +324,21 @@ export const visoraApi = {
     }
     return data;
   },
+  listParkingSlots: (options = {}) =>
+    requestWithRetry('/api/parking', { method: 'GET', ...options }),
+  updateParkingSlot: async (slotId, payload, token, options = {}) => {
+    const data = await requestWithRetry(`/api/parking/${encodeURIComponent(slotId)}`, {
+      method: 'PATCH',
+      body: payload,
+      token,
+      maxRetries: 1,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.slot?.slotId) {
+      throw new ApiError('Database did not confirm parking slot update.');
+    }
+    return data;
+  },
   registerAccount: async (payload, options = {}) => {
     const data = await requestWithRetry('/api/auth/register', {
       method: 'POST',

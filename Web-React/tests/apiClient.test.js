@@ -481,3 +481,36 @@ test('triggerSosAlert requires explicit confirmation and tracks status updates',
   assert.equal(triggered.confirmed, true);
   assert.equal(triggered.alert.status, 'active');
 });
+
+test('listParkingSlots and updateParkingSlot return summary and persist changes', async () => {
+  const list = await visoraApi.listParkingSlots({
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          summary: { total: 4, available: 2, occupied: 1, reserved: 1 },
+          slots: [{ slotId: 'P-A1', status: 'available' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+  assert.equal(list.summary.available, 2);
+
+  const updated = await visoraApi.updateParkingSlot(
+    'P-A1',
+    { status: 'occupied', assignedFlat: 'A-101', vehicleNumber: 'TN 37 AA 1111' },
+    'user-token',
+    {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            confirmed: true,
+            message: 'Parking slot P-A1 updated to occupied.',
+            slot: { slotId: 'P-A1', status: 'occupied', assignedFlat: 'A-101' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    },
+  );
+  assert.equal(updated.confirmed, true);
+  assert.equal(updated.slot.status, 'occupied');
+});

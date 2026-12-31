@@ -17,6 +17,7 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
     suspicious_reports: [],
     feedback: [],
     sos_alerts: [],
+    parking_slots: [],
   };
   let failNextConnect = shouldFailConnect;
   let failPing = false;
@@ -55,6 +56,9 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
                   return true;
                 });
                 return {
+                  async toArray() {
+                    return [...matched];
+                  },
                   sort() {
                     return {
                       async toArray() {
@@ -77,7 +81,14 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
                 return { acknowledged: true, insertedId: doc.id };
               },
               async findOneAndUpdate(query, update) {
-                const idx = records.findIndex((r) => r.id === query.id);
+                const idx = records.findIndex((r) =>
+                  Object.entries(query).every(([k, v]) => {
+                    if (v && typeof v === 'object' && '$ne' in v) {
+                      return r[k] !== v.$ne;
+                    }
+                    return r[k] === v;
+                  }),
+                );
                 if (idx === -1) return null;
                 const next = { ...records[idx], ...(update.$set || {}) };
                 if (update.$unset) {
@@ -1648,6 +1659,92 @@ test('emergency SOS prevents accidental unconfirmed alerts, returns contacts, an
     const getJson = await getSos.json();
     assert.equal(getJson.count, 1);
     assert.ok(getJson.contacts.length >= 4);
+  } finally {
+    await closeAll();
+  }
+});
+
+test('parking management displays available/occupied/reserved counts and allows authorized users to update slots', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Res',
+        email: 'parkres@visora.app',
+        phone: '9944444441',
+        password: 'Password123',
+        role: 'resident',
+      }),
+    });
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'parkres@visora.app', password: 'Password123' }),
+    });
+    const { token } = await loginRes.json();
+
+    // 1. Initial parking list shows available, occupied, and reserved counts
+    const listRes = await fetch(`${baseUrl}/api/parking`);
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.summary.total, 4);
+    assert.equal(listJson.summary.available, 2);
+    assert.equal(listJson.summary.occupied, 1);
+    assert.equal(listJson.summary.reserved, 1);
+
+    // 2. Unauthenticated update is blocked (401)
+    const unauthRes = await fetch(`${baseUrl}/api/parking/P-A1`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'reserved', assignedFlat: 'A-101' }),
+    });
+    assert.equal(unauthRes.status, 401);
+
+    // 3. Authorized user updates P-A1 to reserved -> saved and reflected in summary
+    const updateRes = await fetch(`${baseUrl}/api/parking/P-A1`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        status: 'reserved',
+        assignedFlat: 'A-101',
+        vehicleNumber: 'TN 37 ZZ 9999',
+        notes: 'Reserved for guest',
+      }),
+    });
+    assert.equal(updateRes.status, 200);
+    const updateJson = await updateRes.json();
+    assert.equal(updateJson.confirmed, true);
+    assert.equal(updateJson.slot.status, 'reserved');
+    assert.equal(updateJson.slot.assignedFlat, 'A-101');
+
+    const afterRes = await fetch(`${baseUrl}/api/parking`);
+    const afterJson = await afterRes.json();
+    assert.equal(afterJson.summary.available, 1);
+    assert.equal(afterJson.summary.reserved, 2);
   } finally {
     await closeAll();
   }

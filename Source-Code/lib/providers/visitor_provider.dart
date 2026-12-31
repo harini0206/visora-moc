@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../core/api_config.dart';
 import '../models/app_notification.dart';
 import '../models/feedback_entry.dart';
+import '../models/parking_slot.dart';
 import '../models/security_models.dart';
 import '../models/sos_alert.dart';
 import '../models/user_session.dart';
@@ -34,6 +35,7 @@ class VisitorProvider extends ChangeNotifier {
   final List<SuspiciousActivityReport> _suspiciousReports = [];
   final List<FeedbackEntry> _feedbackEntries = [];
   final List<SosAlert> _sosAlerts = [];
+  final List<ParkingSlot> _parkingSlots = ParkingSlot.defaultSeeds();
   String? _lastNotificationStatus;
   bool _isLoading = true;
   bool _isTestingConnection = false;
@@ -75,7 +77,61 @@ class VisitorProvider extends ChangeNotifier {
   List<SuspiciousActivityReport> get suspiciousReports => List.unmodifiable(_suspiciousReports);
   List<FeedbackEntry> get feedbackEntries => List.unmodifiable(_feedbackEntries);
   List<SosAlert> get sosAlerts => List.unmodifiable(_sosAlerts);
+  List<ParkingSlot> get parkingSlots => List.unmodifiable(_parkingSlots);
+  int get availableParkingCount =>
+      _parkingSlots.where((s) => s.status == ParkingStatus.available).length;
+  int get occupiedParkingCount =>
+      _parkingSlots.where((s) => s.status == ParkingStatus.occupied).length;
+  int get reservedParkingCount =>
+      _parkingSlots.where((s) => s.status == ParkingStatus.reserved).length;
   int get unreadNotificationCount => _notifications.where((n) => !n.read).length;
+
+  Future<void> refreshParkingSlots() async {
+    if (!useRemoteBackend) return;
+    final slots = await _apiClient.fetchParkingSlots();
+    _parkingSlots
+      ..clear()
+      ..addAll(slots);
+    notifyListeners();
+  }
+
+  Future<ParkingSlot> updateParkingSlot({
+    required String slotId,
+    required ParkingStatus status,
+    String vehicleNumber = '',
+    String assignedFlat = '',
+    String notes = '',
+  }) async {
+    if (useRemoteBackend) {
+      final updated = await _apiClient.updateParkingSlot(
+        slotId: slotId,
+        status: status,
+        vehicleNumber: vehicleNumber,
+        assignedFlat: assignedFlat,
+        notes: notes,
+      );
+      final idx = _parkingSlots.indexWhere((s) => s.slotId == slotId);
+      if (idx != -1) _parkingSlots[idx] = updated;
+      notifyListeners();
+      return updated;
+    }
+
+    final idx = _parkingSlots.indexWhere((s) => s.slotId == slotId);
+    if (idx == -1) {
+      throw const ApiException('Parking slot not found.');
+    }
+    final updated = _parkingSlots[idx].copyWith(
+      status: status,
+      vehicleNumber: status == ParkingStatus.available ? '' : vehicleNumber.trim().toUpperCase(),
+      assignedFlat: status == ParkingStatus.available ? '' : assignedFlat.trim().toUpperCase(),
+      notes: notes.trim(),
+      updatedBy: _actorIdentity,
+      updatedAt: DateTime.now(),
+    );
+    _parkingSlots[idx] = updated;
+    notifyListeners();
+    return updated;
+  }
 
   Future<SosAlert> triggerSosAlert({
     required SosType type,

@@ -63,6 +63,15 @@ export default function App() {
   const [sosAlerts, setSosAlerts] = useState([]);
   const [sosContacts, setSosContacts] = useState([]);
 
+  const [parkingSummary, setParkingSummary] = useState({
+    total: 0,
+    available: 0,
+    occupied: 0,
+    reserved: 0,
+  });
+  const [parkingSlots, setParkingSlots] = useState([]);
+  const [parkingStatusMsg, setParkingStatusMsg] = useState(null);
+
   const [acctName, setAcctName] = useState('');
   const [acctEmail, setAcctEmail] = useState('');
   const [acctPhone, setAcctPhone] = useState('');
@@ -91,7 +100,7 @@ export default function App() {
       const fromDate = overrides.fromDate !== undefined ? overrides.fromDate : historyFromDate;
       const toDate = overrides.toDate !== undefined ? overrides.toDate : historyToDate;
 
-      const [listData, summaryData, notifData, fbData, sosData] = await Promise.all([
+      const [listData, summaryData, notifData, fbData, sosData, parkData] = await Promise.all([
         visoraApi.listVisitors({ q, status, fromDate, toDate }),
         visoraApi.getDashboardSummary(),
         visoraApi.listNotifications().catch((notifErr) => {
@@ -100,6 +109,7 @@ export default function App() {
         }),
         visoraApi.listFeedback().catch(() => ({ feedback: [] })),
         visoraApi.listSosAlerts().catch(() => ({ alerts: [], contacts: [] })),
+        visoraApi.listParkingSlots().catch(() => ({ summary: null, slots: [] })),
       ]);
       setVisitors(listData.visitors || []);
       if (summaryData?.summary) {
@@ -116,6 +126,12 @@ export default function App() {
       }
       if (sosData?.contacts) {
         setSosContacts(sosData.contacts);
+      }
+      if (parkData?.summary) {
+        setParkingSummary(parkData.summary);
+      }
+      if (parkData?.slots) {
+        setParkingSlots(parkData.slots);
       }
     } catch (err) {
       setError(err.message);
@@ -968,6 +984,69 @@ export default function App() {
                   {a.status === 'active' ? 'Acknowledge' : 'Resolve'}
                 </button>
               )}
+          </div>
+        ))}
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>
+          Parking Management (Available: {parkingSummary.available} • Occupied:{' '}
+          {parkingSummary.occupied} • Reserved: {parkingSummary.reserved})
+        </h3>
+        {parkingStatusMsg && (
+          <p className={parkingStatusMsg.ok ? 'status-ok' : 'status-err'}>
+            {parkingStatusMsg.message}
+          </p>
+        )}
+        {parkingSlots.map((slot) => (
+          <div
+            key={slot.slotId}
+            className="row"
+            style={{
+              justifyContent: 'space-between',
+              padding: '8px 0',
+              borderBottom: '1px solid var(--border)',
+            }}
+          >
+            <div>
+              <strong>
+                {slot.slotId} ({slot.zone})
+              </strong>{' '}
+              — {slot.status}
+              {slot.assignedFlat ? ` • Flat ${slot.assignedFlat}` : ''}
+              {slot.vehicleNumber ? ` • ${slot.vehicleNumber}` : ''}
+            </div>
+            {authSession?.token && (
+              <button
+                type="button"
+                onClick={() => {
+                  const status =
+                    window.prompt('Status (available, occupied, reserved):', slot.status) ||
+                    slot.status;
+                  const assignedFlat =
+                    status === 'available'
+                      ? ''
+                      : window.prompt('Assigned Flat:', slot.assignedFlat || '') || '';
+                  const vehicleNumber =
+                    status === 'available'
+                      ? ''
+                      : window.prompt('Vehicle Number:', slot.vehicleNumber || '') || '';
+                  visoraApi
+                    .updateParkingSlot(
+                      slot.slotId,
+                      { status, assignedFlat, vehicleNumber },
+                      authSession.token,
+                    )
+                    .then((res) => {
+                      setParkingStatusMsg({ ok: true, message: res.message });
+                      return refreshVisitors();
+                    })
+                    .catch((err) => setParkingStatusMsg({ ok: false, message: err.message }));
+                }}
+              >
+                Update
+              </button>
+            )}
           </div>
         ))}
       </div>
