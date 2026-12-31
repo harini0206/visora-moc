@@ -1,0 +1,14 @@
+{
+  "name": "visora-backend",
+  "version": "1.0.0",
+  "description": "Visora Neighbourhood Visitor Management REST API",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/server.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
