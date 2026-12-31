@@ -201,3 +201,24 @@ test('listAdminUsers throws readable 403 error when role lacks permission', asyn
     (err) => err.statusCode === 403 && err.message.includes('Access denied'),
   );
 });
+
+test('getDashboardSummary returns dynamic counts from backend', async () => {
+  const data = await visoraApi.getDashboardSummary({
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          summary: {
+            totalVisitors: 12,
+            currentlyInside: 4,
+            checkedOut: 6,
+            pendingApprovals: 2,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+  assert.equal(data.summary.totalVisitors, 12);
+  assert.equal(data.summary.currentlyInside, 4);
+  assert.equal(data.summary.checkedOut, 6);
+  assert.equal(data.summary.pendingApprovals, 2);
+});

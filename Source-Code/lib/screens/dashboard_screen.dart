@@ -23,6 +23,7 @@ class DashboardScreen extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final activeInside = provider.activeInsideVisitors;
+    final pendingApprovals = provider.pendingApprovalVisitors;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
@@ -48,6 +49,12 @@ class DashboardScreen extends StatelessWidget {
                 ],
               ),
             ),
+            IconButton(
+              tooltip: 'Refresh dashboard',
+              onPressed: provider.refreshDashboard,
+              icon: const Icon(Icons.refresh),
+            ),
+            const SizedBox(width: 4),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
@@ -185,25 +192,31 @@ class DashboardScreen extends StatelessWidget {
         const SizedBox(height: 20),
         LayoutBuilder(
           builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 600;
+            final isWide = constraints.maxWidth >= 720;
             final cards = [
               _StatCard(
-                title: 'Inside Now',
+                title: 'Total Visitors',
+                value: '${provider.totalCount}',
+                icon: Icons.groups_outlined,
+                color: AppTheme.deepIndigo,
+              ),
+              _StatCard(
+                title: 'Currently Inside',
                 value: '${provider.insideCount}',
                 icon: Icons.login,
                 color: AppTheme.primaryBlue,
-              ),
-              _StatCard(
-                title: 'Expected',
-                value: '${provider.expectedCount}',
-                icon: Icons.schedule,
-                color: AppTheme.accentPurple,
               ),
               _StatCard(
                 title: 'Checked Out',
                 value: '${provider.checkedOutCount}',
                 icon: Icons.check_circle_outline,
                 color: const Color(0xFF4F46E5),
+              ),
+              _StatCard(
+                title: 'Pending Approvals',
+                value: '${provider.pendingApprovalCount}',
+                icon: Icons.pending_actions_outlined,
+                color: AppTheme.accentPurple,
               ),
             ];
 
@@ -215,21 +228,58 @@ class DashboardScreen extends StatelessWidget {
                   Expanded(child: cards[1]),
                   const SizedBox(width: 12),
                   Expanded(child: cards[2]),
+                  const SizedBox(width: 12),
+                  Expanded(child: cards[3]),
                 ],
               );
             }
 
-            return Row(
+            return Column(
               children: [
-                Expanded(child: cards[0]),
-                const SizedBox(width: 10),
-                Expanded(child: cards[1]),
-                const SizedBox(width: 10),
-                Expanded(child: cards[2]),
+                Row(
+                  children: [
+                    Expanded(child: cards[0]),
+                    const SizedBox(width: 10),
+                    Expanded(child: cards[1]),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(child: cards[2]),
+                    const SizedBox(width: 10),
+                    Expanded(child: cards[3]),
+                  ],
+                ),
               ],
             );
           },
         ),
+        if (pendingApprovals.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Pending Approvals',
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              TextButton(onPressed: onOpenLog, child: const Text('See all')),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ...pendingApprovals.map(
+            (entry) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: VisitorCard(
+                entry: entry,
+                onCheckIn: provider.activeRole.canCheckInOut
+                    ? () => provider.checkInVisitor(entry.id)
+                    : null,
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 24),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,

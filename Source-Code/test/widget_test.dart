@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rainwater_calculator/app.dart';
 import 'package:rainwater_calculator/core/api_config.dart';
 import 'package:rainwater_calculator/models/user_session.dart';
+import 'package:rainwater_calculator/models/visitor_entry.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
 import 'package:rainwater_calculator/screens/admin_screen.dart';
 import 'package:rainwater_calculator/screens/create_account_screen.dart';
@@ -269,5 +270,32 @@ void main() {
     provider.setPreviewRole(UserRole.admin);
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: AdminScreen(provider: provider))));
     expect(find.text('Admin Console'), findsOneWidget);
+  });
+
+  testWidgets('Dynamic dashboard shows all 4 KPIs and updates automatically after changes',
+      (tester) async {
+    final provider = VisitorProvider();
+    await provider.init();
+
+    await tester.pumpWidget(VisoraApp(provider: provider));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Total Visitors'), findsOneWidget);
+    expect(find.text('Currently Inside'), findsAtLeastNWidgets(1));
+    expect(find.text('Checked Out'), findsAtLeastNWidgets(1));
+    expect(find.text('Pending Approvals'), findsAtLeastNWidgets(1));
+
+    final initialTotal = provider.totalCount;
+    await provider.addVisitor(
+      visitorName: 'New Guest',
+      phone: '9876543210',
+      flatNumber: 'C-101',
+      purpose: VisitorPurpose.guest,
+      checkInNow: false,
+    );
+    await tester.pumpAndSettle();
+
+    expect(provider.totalCount, initialTotal + 1);
+    expect(find.text('${initialTotal + 1}'), findsAtLeastNWidgets(1));
   });
 }

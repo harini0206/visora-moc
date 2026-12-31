@@ -25,6 +25,7 @@ class VisitorProvider extends ChangeNotifier {
   bool _isTestingConnection = false;
   String? _lastError;
   BackendHealthResult? _lastHealthResult;
+  DashboardSummary? _remoteSummary;
   String _searchQuery = '';
   VisitorStatus? _statusFilter;
   UserSession? _session;
@@ -56,6 +57,10 @@ class VisitorProvider extends ChangeNotifier {
       .where((v) => v.status == VisitorStatus.checkedIn)
       .toList();
 
+  List<VisitorEntry> get pendingApprovalVisitors => _visitors
+      .where((v) => v.status == VisitorStatus.expected)
+      .toList();
+
   List<VisitorEntry> get filteredVisitors {
     final q = _searchQuery.trim().toLowerCase();
     return _visitors.where((v) {
@@ -69,12 +74,18 @@ class VisitorProvider extends ChangeNotifier {
     }).toList();
   }
 
+  int get totalCount => _remoteSummary?.totalVisitors ?? _visitors.length;
   int get insideCount =>
+      _remoteSummary?.currentlyInside ??
       _visitors.where((v) => v.status == VisitorStatus.checkedIn).length;
   int get expectedCount =>
+      _remoteSummary?.pendingApprovals ??
       _visitors.where((v) => v.status == VisitorStatus.expected).length;
+  int get pendingApprovalCount => expectedCount;
   int get checkedOutCount =>
+      _remoteSummary?.checkedOut ??
       _visitors.where((v) => v.status == VisitorStatus.checkedOut).length;
+  DashboardSummary? get remoteSummary => _remoteSummary;
 
   Future<void> init() async {
     _isLoading = true;
@@ -84,17 +95,11 @@ class VisitorProvider extends ChangeNotifier {
     await ApiConfig.loadSavedBaseUrl();
 
     if (useRemoteBackend) {
-      try {
-        final remote = await _apiClient.fetchVisitors();
-        _visitors
-          ..clear()
-          ..addAll(remote);
-        await _storage.saveVisitors(_visitors);
+      await refreshDashboard();
+      if (_visitors.isNotEmpty || _remoteSummary != null) {
         _isLoading = false;
         notifyListeners();
         return;
-      } on ApiException catch (e) {
-        _lastError = e.message;
       }
     }
 
@@ -104,6 +109,31 @@ class VisitorProvider extends ChangeNotifier {
       ..addAll(loaded);
     _isLoading = false;
     notifyListeners();
+  }
+
+  Future<void> refreshDashboard() async {
+    if (!useRemoteBackend) {
+      notifyListeners();
+      return;
+    }
+    try {
+      final results = await Future.wait<Object>([
+        _apiClient.fetchVisitors(),
+        _apiClient.fetchDashboardSummary(),
+      ]);
+      final remote = results[0] as List<VisitorEntry>;
+      final summary = results[1] as DashboardSummary;
+      _visitors
+        ..clear()
+        ..addAll(remote);
+      _remoteSummary = summary;
+      _lastError = null;
+      await _storage.saveVisitors(_visitors);
+      notifyListeners();
+    } on ApiException catch (e) {
+      _lastError = e.message;
+      notifyListeners();
+    }
   }
 
   Future<BackendHealthResult> testBackendConnection() async {
@@ -159,8 +189,8 @@ class VisitorProvider extends ChangeNotifier {
           vehicleNumber: vehicleNumber,
         );
         _visitors.insert(0, created);
-        notifyListeners();
         await _storage.saveVisitors(_visitors);
+        await refreshDashboard();
         return created;
       } on ApiException catch (e) {
         _lastError = e.message;
@@ -197,8 +227,8 @@ class VisitorProvider extends ChangeNotifier {
         final updated = await _apiClient.checkInVisitor(id);
         final index = _visitors.indexWhere((v) => v.id == id);
         if (index != -1) _visitors[index] = updated;
-        notifyListeners();
         await _storage.saveVisitors(_visitors);
+        await refreshDashboard();
         return;
       } on ApiException catch (e) {
         _lastError = e.message;
@@ -224,8 +254,8 @@ class VisitorProvider extends ChangeNotifier {
         final updated = await _apiClient.checkOutVisitor(id);
         final index = _visitors.indexWhere((v) => v.id == id);
         if (index != -1) _visitors[index] = updated;
-        notifyListeners();
         await _storage.saveVisitors(_visitors);
+        await refreshDashboard();
         return;
       } on ApiException catch (e) {
         _lastError = e.message;
@@ -257,8 +287,12 @@ class VisitorProvider extends ChangeNotifier {
     }
 
     _visitors.removeWhere((v) => v.id == id);
-    notifyListeners();
     await _storage.saveVisitors(_visitors);
+    if (useRemoteBackend) {
+      await refreshDashboard();
+    } else {
+      notifyListeners();
+    }
   }
 
   @override

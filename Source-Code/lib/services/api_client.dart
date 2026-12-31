@@ -33,6 +33,32 @@ class BackendHealthResult {
   final int? latencyMs;
 }
 
+class DashboardSummary {
+  const DashboardSummary({
+    required this.totalVisitors,
+    required this.currentlyInside,
+    required this.checkedOut,
+    required this.pendingApprovals,
+    this.updatedAt,
+  });
+
+  final int totalVisitors;
+  final int currentlyInside;
+  final int checkedOut;
+  final int pendingApprovals;
+  final String? updatedAt;
+
+  factory DashboardSummary.fromJson(Map<String, dynamic> json) {
+    return DashboardSummary(
+      totalVisitors: (json['totalVisitors'] as num?)?.toInt() ?? 0,
+      currentlyInside: (json['currentlyInside'] as num?)?.toInt() ?? 0,
+      checkedOut: (json['checkedOut'] as num?)?.toInt() ?? 0,
+      pendingApprovals: (json['pendingApprovals'] as num?)?.toInt() ?? 0,
+      updatedAt: json['updatedAt'] as String?,
+    );
+  }
+}
+
 class VisoraApiClient {
   VisoraApiClient({http.Client? httpClient}) : _client = httpClient ?? http.Client();
 
@@ -77,6 +103,17 @@ class VisoraApiClient {
         message: e.message,
       );
     }
+  }
+
+  Future<DashboardSummary> fetchDashboardSummary() async {
+    final response = await _sendWithRetry(
+      method: 'GET',
+      uri: ApiConfig.endpoint('/api/dashboard/summary'),
+      maxRetries: ApiConfig.maxGetRetries,
+    );
+    final data = _decodeSuccessMap(response);
+    final summary = data['summary'] as Map<String, dynamic>? ?? const {};
+    return DashboardSummary.fromJson(summary);
   }
 
   Future<List<VisitorEntry>> fetchVisitors({String? status, String? query}) async {

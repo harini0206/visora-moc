@@ -135,6 +135,8 @@ export async function testBackendConnection(options = {}) {
 
 export const visoraApi = {
   testConnection: testBackendConnection,
+  getDashboardSummary: (options = {}) =>
+    requestWithRetry('/api/dashboard/summary', { method: 'GET', ...options }),
   listVisitors: (query = {}, options = {}) =>
     requestWithRetry('/api/visitors', { method: 'GET', query, ...options }),
   createVisitor: (payload, options = {}) =>

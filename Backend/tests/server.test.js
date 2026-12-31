@@ -689,3 +689,112 @@ test('enforces role-based permissions for resident, security_guard, and admin', 
     await closeAll();
   }
 });
+
+test('dashboard summary loads real DB counts and updates automatically after changes', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    // Register & login as admin
+    await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Admin',
+        email: 'dashadmin@visora.app',
+        phone: '9444444444',
+        password: 'Password123',
+        role: 'admin',
+      }),
+    });
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'dashadmin@visora.app', password: 'Password123' }),
+    });
+    const { token } = await loginRes.json();
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+
+    // 1. Initial empty summary
+    let sumRes = await fetch(`${baseUrl}/api/dashboard/summary`);
+    assert.equal(sumRes.status, 200);
+    let { summary } = await sumRes.json();
+    assert.equal(summary.totalVisitors, 0);
+    assert.equal(summary.currentlyInside, 0);
+    assert.equal(summary.checkedOut, 0);
+    assert.equal(summary.pendingApprovals, 0);
+
+    // 2. Add one pending visitor and one checked-in visitor
+    const pendingRes = await fetch(`${baseUrl}/api/visitors`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        visitorName: 'Pending Guest',
+        phone: '9876543210',
+        flatNumber: 'A-101',
+        checkInNow: false,
+      }),
+    });
+    const pendingVisitor = (await pendingRes.json()).visitor;
+
+    await fetch(`${baseUrl}/api/visitors`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        visitorName: 'Inside Guest',
+        phone: '9876543211',
+        flatNumber: 'B-202',
+        checkInNow: true,
+      }),
+    });
+
+    sumRes = await fetch(`${baseUrl}/api/dashboard/summary`);
+    summary = (await sumRes.json()).summary;
+    assert.equal(summary.totalVisitors, 2);
+    assert.equal(summary.currentlyInside, 1);
+    assert.equal(summary.pendingApprovals, 1);
+    assert.equal(summary.checkedOut, 0);
+
+    // 3. Check in pending visitor -> inside becomes 2, pending becomes 0
+    await fetch(`${baseUrl}/api/visitors/${pendingVisitor.id}/check-in`, {
+      method: 'PATCH',
+      headers: authHeaders,
+    });
+    sumRes = await fetch(`${baseUrl}/api/dashboard/summary`);
+    summary = (await sumRes.json()).summary;
+    assert.equal(summary.currentlyInside, 2);
+    assert.equal(summary.pendingApprovals, 0);
+
+    // 4. Check out visitor -> inside becomes 1, checkedOut becomes 1
+    await fetch(`${baseUrl}/api/visitors/${pendingVisitor.id}/check-out`, {
+      method: 'PATCH',
+      headers: authHeaders,
+    });
+    sumRes = await fetch(`${baseUrl}/api/dashboard/summary`);
+    summary = (await sumRes.json()).summary;
+    assert.equal(summary.currentlyInside, 1);
+    assert.equal(summary.checkedOut, 1);
+  } finally {
+    await closeAll();
+  }
+});

@@ -7,6 +7,12 @@ export default function App() {
   const [baseUrlInput, setBaseUrlInput] = useState(() => getBaseUrl());
   const [health, setHealth] = useState(null);
   const [visitors, setVisitors] = useState([]);
+  const [summary, setSummary] = useState({
+    totalVisitors: 0,
+    currentlyInside: 0,
+    checkedOut: 0,
+    pendingApprovals: 0,
+  });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -38,8 +44,14 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      const data = await visoraApi.listVisitors();
-      setVisitors(data.visitors || []);
+      const [listData, summaryData] = await Promise.all([
+        visoraApi.listVisitors(),
+        visoraApi.getDashboardSummary(),
+      ]);
+      setVisitors(listData.visitors || []);
+      if (summaryData?.summary) {
+        setSummary(summaryData.summary);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -180,6 +192,27 @@ export default function App() {
         <p style={{ margin: 0, opacity: 0.9 }}>
           Smart Gate &amp; Visitor Management — Blue, Purple &amp; White Web Portal
         </p>
+      </div>
+
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-label">Total Visitors</div>
+          <div className="kpi-value">{summary.totalVisitors}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Currently Inside</div>
+          <div className="kpi-value">{summary.currentlyInside}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Checked Out</div>
+          <div className="kpi-value">{summary.checkedOut}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Pending Approvals</div>
+          <div className="kpi-value" style={{ color: 'var(--purple)' }}>
+            {summary.pendingApprovals}
+          </div>
+        </div>
       </div>
 
       <div className="card">

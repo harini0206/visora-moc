@@ -105,4 +105,21 @@ export class MongoVisitorStore {
     const result = await this.#collection().deleteOne({ id });
     return result.deletedCount > 0;
   }
+
+  async getDashboardSummary() {
+    const all = await this.list();
+    const currentlyInside = all.filter((v) => v.status === 'checkedIn');
+    const checkedOut = all.filter((v) => v.status === 'checkedOut');
+    const pendingApprovals = all.filter((v) => v.status === 'expected');
+
+    return {
+      totalVisitors: all.length,
+      currentlyInside: currentlyInside.length,
+      checkedOut: checkedOut.length,
+      pendingApprovals: pendingApprovals.length,
+      recentInside: currentlyInside.slice(0, 5),
+      pendingVisitors: pendingApprovals.slice(0, 5),
+      updatedAt: new Date().toISOString(),
+    };
+  }
 }

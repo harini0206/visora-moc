@@ -77,9 +77,10 @@ export function createRequestHandler({
         );
       }
 
-      // Guard all visitor, auth, and admin API routes when database is disconnected
+      // Guard all visitor, dashboard, auth, and admin API routes when database is disconnected
       if (
         (pathname.startsWith('/api/visitors') ||
+          pathname.startsWith('/api/dashboard') ||
           pathname.startsWith('/api/auth') ||
           pathname.startsWith('/api/admin')) &&
         !dbManager.isConnected()
@@ -215,6 +216,12 @@ export function createRequestHandler({
           },
           corsOrigin,
         );
+      }
+
+      // Dashboard summary from live MongoDB data
+      if (req.method === 'GET' && pathname === '/api/dashboard/summary') {
+        const summary = await store.getDashboardSummary();
+        return sendJson(res, 200, { summary }, corsOrigin);
       }
 
       // List visitors
