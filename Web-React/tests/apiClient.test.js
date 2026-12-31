@@ -77,6 +77,7 @@ test('registerAccount returns success on 201 and readable conflict on 409', asyn
       fetchImpl: async () =>
         new Response(
           JSON.stringify({
+            confirmed: true,
             message: 'Account created successfully.',
             user: { id: 'u1', name: 'Harini', email: 'harini@example.com' },
           }),
@@ -84,7 +85,28 @@ test('registerAccount returns success on 201 and readable conflict on 409', asyn
         ),
     },
   );
+  assert.equal(created.confirmed, true);
   assert.equal(created.message, 'Account created successfully.');
+
+  await assert.rejects(
+    () =>
+      visoraApi.registerAccount(
+        {
+          name: 'Harini',
+          email: 'harini@example.com',
+          phone: '9876543210',
+          password: 'Password123',
+        },
+        {
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({ message: 'Unconfirmed' }),
+              { status: 201, headers: { 'Content-Type': 'application/json' } },
+            ),
+        },
+      ),
+    (err) => err.message.includes('did not confirm'),
+  );
 
   await assert.rejects(
     () =>

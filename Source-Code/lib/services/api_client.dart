@@ -170,7 +170,14 @@ class VisoraApiClient {
       },
       maxRetries: 0,
     );
-    return _decodeSuccessMap(response);
+    final data = _decodeSuccessMap(response);
+    final user = data['user'];
+    if (data['confirmed'] != true || user is! Map<String, dynamic> || user['id'] == null) {
+      throw const ApiException(
+        'Database did not confirm account creation. Please try again.',
+      );
+    }
+    return data;
   }
 
   Future<http.Response> _sendWithRetry({

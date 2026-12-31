@@ -91,6 +91,7 @@ export function createRequestHandler({
           res,
           201,
           {
+            confirmed: true,
             message: 'Account created successfully.',
             user,
           },

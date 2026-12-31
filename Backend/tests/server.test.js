@@ -13,6 +13,7 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
   };
   let failNextConnect = shouldFailConnect;
   let failPing = false;
+  let acknowledgeInsert = true;
 
   const factory = () => {
     const emitter = new EventEmitter();
@@ -62,8 +63,11 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
                 ) || null;
               },
               async insertOne(doc) {
+                if (!acknowledgeInsert) {
+                  return { acknowledged: false, insertedId: null };
+                }
                 records.unshift({ ...doc });
-                return { insertedId: doc.id };
+                return { acknowledged: true, insertedId: doc.id };
               },
               async findOneAndUpdate(query, update) {
                 const idx = records.findIndex((r) => r.id === query.id);
@@ -92,6 +96,9 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
     },
     setFailPing(val) {
       failPing = val;
+    },
+    setAcknowledgeInsert(val) {
+      acknowledgeInsert = val;
     },
   };
 }
@@ -301,7 +308,23 @@ test('create account validates fields, hashes password in MongoDB, and prevents 
     });
     assert.equal(badRes.status, 400);
 
-    // 2. Valid account creation (201)
+    // 2. Unacknowledged DB write must NOT return 201 or success
+    mock.setAcknowledgeInsert(false);
+    const unackRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Harini S',
+        email: 'unack@example.com',
+        phone: '9876543219',
+        password: 'Password123',
+      }),
+    });
+    assert.equal(unackRes.status, 500);
+    assert.equal(mock.collections.users.length, 0);
+    mock.setAcknowledgeInsert(true);
+
+    // 3. Valid account creation (201 + confirmed: true)
     const okRes = await fetch(`${baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -314,6 +337,7 @@ test('create account validates fields, hashes password in MongoDB, and prevents 
     });
     assert.equal(okRes.status, 201);
     const okJson = await okRes.json();
+    assert.equal(okJson.confirmed, true);
     assert.equal(okJson.user.email, 'harini@example.com');
     assert.equal(okJson.user.phone, '919876543210');
     assert.equal(okJson.user.passwordHash, undefined);

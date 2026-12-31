@@ -154,12 +154,16 @@ export class MongoConnectionManager {
       await this.db.command({ ping: 1 });
       return true;
     } catch (err) {
-      this.db = null;
-      this.status = 'disconnected';
-      this.lastError = err?.message || 'MongoDB ping failed';
-      this.scheduleReconnect();
+      this.markDisconnected(err?.message || 'MongoDB ping failed');
       return false;
     }
+  }
+
+  markDisconnected(reason) {
+    this.db = null;
+    this.status = 'disconnected';
+    this.lastError = reason || 'MongoDB connection lost';
+    this.scheduleReconnect();
   }
 
   getCollection(name) {

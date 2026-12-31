@@ -81,12 +81,27 @@ export class MongoUserStore {
     };
 
     try {
-      await col.insertOne({ ...userDoc });
+      const insertResult = await col.insertOne({ ...userDoc });
+      if (!insertResult?.acknowledged || !insertResult?.insertedId) {
+        const ackErr = new Error('Database did not confirm that the account was saved.');
+        ackErr.statusCode = 500;
+        throw ackErr;
+      }
     } catch (err) {
       if (err?.code === 11000) {
         const dupErr = new Error('An account with this email ID or phone number already exists.');
         dupErr.statusCode = 409;
         throw dupErr;
+      }
+      if (
+        err?.name === 'MongoNetworkError' ||
+        err?.name === 'MongoServerSelectionError' ||
+        err?.name === 'MongoTopologyClosedError'
+      ) {
+        this.dbManager.markDisconnected(err.message);
+        const netErr = new Error('Database connection lost. Account was not saved.');
+        netErr.statusCode = 503;
+        throw netErr;
       }
       throw err;
     }

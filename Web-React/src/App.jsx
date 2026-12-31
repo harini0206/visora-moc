@@ -20,6 +20,7 @@ export default function App() {
   const [acctPhone, setAcctPhone] = useState('');
   const [acctPassword, setAcctPassword] = useState('');
   const [acctStatus, setAcctStatus] = useState(null);
+  const [acctSubmitting, setAcctSubmitting] = useState(false);
 
   async function refreshVisitors() {
     setLoading(true);
@@ -71,11 +72,26 @@ export default function App() {
   async function handleCreateAccount(e) {
     e.preventDefault();
     setAcctStatus(null);
+
+    const cleanPhone = acctPhone.replace(/[\s\-()+]/g, '');
+    if (!/^\d{10,15}$/.test(cleanPhone)) {
+      setAcctStatus({ ok: false, message: 'Phone number must be 10 to 15 digits.' });
+      return;
+    }
+    if (acctPassword.length < 8 || !/[A-Za-z]/.test(acctPassword) || !/\d/.test(acctPassword)) {
+      setAcctStatus({
+        ok: false,
+        message: 'Password must be at least 8 characters with a letter and a number.',
+      });
+      return;
+    }
+
+    setAcctSubmitting(true);
     try {
       const res = await visoraApi.registerAccount({
-        name: acctName,
-        email: acctEmail,
-        phone: acctPhone,
+        name: acctName.trim(),
+        email: acctEmail.trim(),
+        phone: acctPhone.trim(),
         password: acctPassword,
       });
       setAcctStatus({ ok: true, message: res.message || 'Account created successfully.' });
@@ -85,6 +101,8 @@ export default function App() {
       setAcctPassword('');
     } catch (err) {
       setAcctStatus({ ok: false, message: err.message });
+    } finally {
+      setAcctSubmitting(false);
     }
   }
 
@@ -156,8 +174,8 @@ export default function App() {
             minLength={8}
             required
           />
-          <button type="submit" className="secondary">
-            Create Account
+          <button type="submit" className="secondary" disabled={acctSubmitting}>
+            {acctSubmitting ? 'Creating...' : 'Create Account'}
           </button>
         </form>
         {acctStatus && (

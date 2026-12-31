@@ -94,6 +94,7 @@ void main() {
       }
       return http.Response(
         jsonEncode({
+          'confirmed': true,
           'message': 'Account created successfully.',
           'user': {'id': 'u1', 'name': 'Harini S'}
         }),
@@ -126,5 +127,22 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('An account with this email ID already exists.'), findsOneWidget);
+  });
+
+  test('VisoraApiClient rejects 201 response when database confirmation is missing', () async {
+    final mockClient = MockClient((request) async {
+      return http.Response(jsonEncode({'message': 'Unconfirmed'}), 201);
+    });
+    final api = VisoraApiClient(httpClient: mockClient);
+
+    expect(
+      () => api.registerAccount(
+        name: 'Harini S',
+        email: 'harini@example.com',
+        phone: '9876543210',
+        password: 'Password123',
+      ),
+      throwsA(isA<ApiException>()),
+    );
   });
 }

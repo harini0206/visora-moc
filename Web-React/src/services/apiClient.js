@@ -151,11 +151,16 @@ export const visoraApi = {
       maxRetries: 1,
       ...options,
     }),
-  registerAccount: (payload, options = {}) =>
-    requestWithRetry('/api/auth/register', {
+  registerAccount: async (payload, options = {}) => {
+    const data = await requestWithRetry('/api/auth/register', {
       method: 'POST',
       body: payload,
       maxRetries: 0,
       ...options,
-    }),
+    });
+    if (data?.confirmed !== true || !data?.user?.id) {
+      throw new ApiError('Database did not confirm account creation. Please try again.');
+    }
+    return data;
+  },
 };
