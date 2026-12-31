@@ -53,6 +53,10 @@ class VisitorEntry {
     this.checkOutTime,
     this.visitDurationSeconds,
     this.visitDurationMinutes,
+    this.qrToken = '',
+    this.qrExpiresAt,
+    this.qrUsed = false,
+    this.qrUsedAt,
   });
 
   final String id;
@@ -73,6 +77,10 @@ class VisitorEntry {
   final DateTime? checkOutTime;
   final int? visitDurationSeconds;
   final int? visitDurationMinutes;
+  final String qrToken;
+  final DateTime? qrExpiresAt;
+  final bool qrUsed;
+  final DateTime? qrUsedAt;
 
   String? get formattedDuration {
     int? seconds = visitDurationSeconds;
@@ -97,6 +105,10 @@ class VisitorEntry {
     DateTime? checkOutTime,
     int? visitDurationSeconds,
     int? visitDurationMinutes,
+    String? qrToken,
+    DateTime? qrExpiresAt,
+    bool? qrUsed,
+    DateTime? qrUsedAt,
   }) {
     return VisitorEntry(
       id: id,
@@ -117,6 +129,10 @@ class VisitorEntry {
       checkOutTime: checkOutTime ?? this.checkOutTime,
       visitDurationSeconds: visitDurationSeconds ?? this.visitDurationSeconds,
       visitDurationMinutes: visitDurationMinutes ?? this.visitDurationMinutes,
+      qrToken: qrToken ?? this.qrToken,
+      qrExpiresAt: qrExpiresAt ?? this.qrExpiresAt,
+      qrUsed: qrUsed ?? this.qrUsed,
+      qrUsedAt: qrUsedAt ?? this.qrUsedAt,
     );
   }
 
@@ -140,6 +156,10 @@ class VisitorEntry {
       'checkOutTime': checkOutTime?.toIso8601String(),
       'visitDurationSeconds': visitDurationSeconds,
       'visitDurationMinutes': visitDurationMinutes,
+      'qrToken': qrToken,
+      'qrExpiresAt': qrExpiresAt?.toIso8601String(),
+      'qrUsed': qrUsed,
+      'qrUsedAt': qrUsedAt?.toIso8601String(),
     };
   }
 
@@ -171,6 +191,14 @@ class VisitorEntry {
           : null,
       visitDurationSeconds: (json['visitDurationSeconds'] as num?)?.toInt(),
       visitDurationMinutes: (json['visitDurationMinutes'] as num?)?.toInt(),
+      qrToken: json['qrToken'] as String? ?? '',
+      qrExpiresAt: json['qrExpiresAt'] != null
+          ? DateTime.tryParse(json['qrExpiresAt'] as String)
+          : null,
+      qrUsed: json['qrUsed'] == true,
+      qrUsedAt: json['qrUsedAt'] != null
+          ? DateTime.tryParse(json['qrUsedAt'] as String)
+          : null,
     );
   }
 }

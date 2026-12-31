@@ -208,6 +208,21 @@ class VisoraApiClient {
     return VisitorEntry.fromJson(visitor);
   }
 
+  Future<VisitorEntry> verifyQrPass(String qrToken) async {
+    final response = await _sendWithRetry(
+      method: 'POST',
+      uri: ApiConfig.endpoint('/api/visitors/verify-qr'),
+      body: {'qrToken': qrToken.trim()},
+      maxRetries: 0,
+    );
+    final data = _decodeSuccessMap(response);
+    final visitor = data['visitor'];
+    if (data['confirmed'] != true || visitor is! Map<String, dynamic>) {
+      throw const ApiException('Unable to verify QR pass.');
+    }
+    return VisitorEntry.fromJson(visitor);
+  }
+
   Future<VisitorEntry> checkInVisitor(String id) async {
     final response = await _sendWithRetry(
       method: 'PATCH',

@@ -283,13 +283,71 @@ class VisitorProvider extends ChangeNotifier {
 
     final index = _visitors.indexWhere((v) => v.id == id);
     if (index == -1) return;
+    final now = DateTime.now();
+    final randHex = (100000 + Random().nextInt(899999)).toRadixString(16).toUpperCase();
+    final token = 'VISQR-$randHex-${now.microsecondsSinceEpoch.toString().substring(8)}';
     _visitors[index] = _visitors[index].copyWith(
       status: VisitorStatus.approved,
       approvalRemarks: remarks.trim(),
-      decidedAt: DateTime.now(),
+      decidedAt: now,
+      qrToken: token,
+      qrExpiresAt: now.add(const Duration(hours: 24)),
+      qrUsed: false,
     );
     notifyListeners();
     await _storage.saveVisitors(_visitors);
+  }
+
+  Future<VisitorEntry> verifyQrPass(String rawToken) async {
+    _lastError = null;
+    final qrToken = rawToken.trim().toUpperCase();
+    if (qrToken.isEmpty) {
+      throw const ApiException('QR pass token is required.');
+    }
+
+    if (useRemoteBackend) {
+      try {
+        final updated = await _apiClient.verifyQrPass(qrToken);
+        final index = _visitors.indexWhere((v) => v.id == updated.id);
+        if (index != -1) _visitors[index] = updated;
+        await _storage.saveVisitors(_visitors);
+        await refreshDashboard();
+        return updated;
+      } on ApiException catch (e) {
+        _lastError = e.message;
+        notifyListeners();
+        rethrow;
+      }
+    }
+
+    final index = _visitors.indexWhere((v) => v.qrToken.toUpperCase() == qrToken);
+    if (index == -1) {
+      throw const ApiException('Invalid QR pass: no matching visitor pass found.');
+    }
+    final current = _visitors[index];
+    if (current.status == VisitorStatus.rejected) {
+      throw const ApiException('Rejected visitor QR pass cannot be accepted.');
+    }
+    if (current.qrUsed ||
+        current.status == VisitorStatus.checkedIn ||
+        current.status == VisitorStatus.checkedOut) {
+      throw const ApiException('Duplicate QR scan rejected: this QR pass has already been used.');
+    }
+    if (current.qrExpiresAt == null || DateTime.now().isAfter(current.qrExpiresAt!)) {
+      throw const ApiException('Expired QR pass: this pass is no longer valid.');
+    }
+
+    final now = DateTime.now();
+    final updated = current.copyWith(
+      qrUsed: true,
+      qrUsedAt: now,
+      status: VisitorStatus.checkedIn,
+      checkInTime: now,
+    );
+    _visitors[index] = updated;
+    notifyListeners();
+    await _storage.saveVisitors(_visitors);
+    return updated;
   }
 
   Future<void> rejectVisitor(String id, {String remarks = ''}) async {

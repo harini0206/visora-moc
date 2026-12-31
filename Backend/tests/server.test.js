@@ -1055,3 +1055,140 @@ test('prevents duplicate check-ins, invalid check-outs, and calculates visit dur
     await closeAll();
   }
 });
+
+test('generates unique QR pass on approval and rejects duplicate or expired QR scans', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    async function createAndLogin(name, email, phone, role) {
+      await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, phone, password: 'Password123', role }),
+      });
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'Password123' }),
+      });
+      return res.json();
+    }
+
+    const resAuth = await createAndLogin('Res', 'qrres@visora.app', '9777777771', 'resident');
+    const guardAuth = await createAndLogin('Guard', 'qrguard@visora.app', '9777777772', 'security_guard');
+
+    // Create two pending visitors and approve both -> unique QR tokens
+    const v1 = (
+      await (
+        await fetch(`${baseUrl}/api/visitors`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitorName: 'QR Guest 1',
+            phone: '9876543210',
+            flatNumber: 'A-101',
+            residentName: 'Res',
+            purpose: 'guest',
+            checkInNow: false,
+          }),
+        })
+      ).json()
+    ).visitor;
+
+    const v2 = (
+      await (
+        await fetch(`${baseUrl}/api/visitors`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitorName: 'QR Guest 2',
+            phone: '9876543211',
+            flatNumber: 'A-102',
+            residentName: 'Res',
+            purpose: 'delivery',
+            checkInNow: false,
+          }),
+        })
+      ).json()
+    ).visitor;
+
+    const app1 = await (
+      await fetch(`${baseUrl}/api/visitors/${v1.id}/approve`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resAuth.token}` },
+        body: JSON.stringify({ remarks: 'OK' }),
+      })
+    ).json();
+    const app2 = await (
+      await fetch(`${baseUrl}/api/visitors/${v2.id}/approve`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resAuth.token}` },
+        body: JSON.stringify({ remarks: 'OK' }),
+      })
+    ).json();
+
+    assert.match(app1.visitor.qrToken, /^VISQR-/);
+    assert.match(app2.visitor.qrToken, /^VISQR-/);
+    assert.notEqual(app1.visitor.qrToken, app2.visitor.qrToken);
+
+    // 1. Valid QR scan checks in visitor (200)
+    const scan1 = await fetch(`${baseUrl}/api/visitors/verify-qr`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${guardAuth.token}`,
+      },
+      body: JSON.stringify({ qrToken: app1.visitor.qrToken }),
+    });
+    assert.equal(scan1.status, 200);
+    const scan1Json = await scan1.json();
+    assert.equal(scan1Json.confirmed, true);
+    assert.equal(scan1Json.visitor.status, 'checkedIn');
+    assert.equal(scan1Json.visitor.qrUsed, true);
+
+    // 2. Duplicate QR scan rejected (409)
+    const dupScan = await fetch(`${baseUrl}/api/visitors/verify-qr`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${guardAuth.token}`,
+      },
+      body: JSON.stringify({ qrToken: app1.visitor.qrToken }),
+    });
+    assert.equal(dupScan.status, 409);
+
+    // 3. Expired QR pass rejected (400)
+    const v2Record = mock.collections.visitors.find((v) => v.id === v2.id);
+    v2Record.qrExpiresAt = new Date(Date.now() - 60000).toISOString();
+    const expScan = await fetch(`${baseUrl}/api/visitors/verify-qr`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${guardAuth.token}`,
+      },
+      body: JSON.stringify({ qrToken: app2.visitor.qrToken }),
+    });
+    assert.equal(expScan.status, 400);
+    assert.match((await expScan.json()).error, /Expired QR pass/i);
+  } finally {
+    await closeAll();
+  }
+});

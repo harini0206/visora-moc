@@ -302,6 +302,44 @@ export function createRequestHandler({
         );
       }
 
+      // Verify & consume single-use QR pass (guard/admin)
+      if (req.method === 'POST' && pathname === '/api/visitors/verify-qr') {
+        let claims = null;
+        try {
+          claims = authenticateRequest(req, config.jwt.secret);
+        } catch {
+          claims = null;
+        }
+        if (!claims) {
+          return sendJson(
+            res,
+            401,
+            { error: 'Authentication required to verify QR passes.' },
+            corsOrigin,
+          );
+        }
+        if (!hasPermission(claims.role || 'resident', 'visitors:checkin')) {
+          return sendJson(
+            res,
+            403,
+            { error: `Access denied: ${claims.role} role cannot verify gate QR passes.` },
+            corsOrigin,
+          );
+        }
+        const body = await readJsonBody(req);
+        const verified = await store.verifyQrPass(body?.qrToken);
+        return sendJson(
+          res,
+          200,
+          {
+            confirmed: true,
+            message: `QR pass verified. ${verified.visitorName} checked in.`,
+            visitor: verified,
+          },
+          corsOrigin,
+        );
+      }
+
       // Single visitor routes: /api/visitors/:id
       const singleMatch = pathname.match(/^\/api\/visitors\/([^/]+)$/);
       if (singleMatch) {

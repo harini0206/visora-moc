@@ -6,6 +6,7 @@ import '../widgets/approval_dialog.dart';
 import '../widgets/visitor_card.dart';
 import 'create_account_screen.dart';
 import 'login_screen.dart';
+import 'qr_scanner_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({
@@ -185,6 +186,23 @@ class DashboardScreen extends StatelessWidget {
                     icon: const Icon(Icons.login),
                     label: const Text('Sign In'),
                   ),
+                  if (provider.activeRole.canCheckInOut)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => QrScannerScreen(provider: provider),
+                          ),
+                        );
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white54),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      ),
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: const Text('Scan QR'),
+                    ),
                 ],
               ),
             ],

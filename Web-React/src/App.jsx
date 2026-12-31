@@ -31,6 +31,9 @@ export default function App() {
   const [historyToDate, setHistoryToDate] = useState('');
   const [selectedVisitor, setSelectedVisitor] = useState(null);
 
+  const [qrInput, setQrInput] = useState('');
+  const [qrStatus, setQrStatus] = useState(null);
+
   const [acctName, setAcctName] = useState('');
   const [acctEmail, setAcctEmail] = useState('');
   const [acctPhone, setAcctPhone] = useState('');
@@ -207,6 +210,19 @@ export default function App() {
     }
   }
 
+  async function handleVerifyQr(e) {
+    e.preventDefault();
+    setQrStatus(null);
+    try {
+      const res = await visoraApi.verifyQrPass(qrInput.trim(), { token: authSession?.token });
+      setQrStatus({ ok: true, message: res.message });
+      setQrInput('');
+      await refreshVisitors();
+    } catch (err) {
+      setQrStatus({ ok: false, message: err.message });
+    }
+  }
+
   async function handleResetPassword(e) {
     e.preventDefault();
     setResetStatus(null);
@@ -221,6 +237,19 @@ export default function App() {
       setResetNewPassword('');
     } catch (err) {
       setResetStatus({ ok: false, message: err.message });
+    }
+  }
+
+  async function handleVerifyQr(e) {
+    e.preventDefault();
+    setQrStatus(null);
+    try {
+      const res = await visoraApi.verifyQrPass(qrInput.trim(), { token: authSession?.token });
+      setQrStatus({ ok: true, message: res.message });
+      setQrInput('');
+      await refreshVisitors();
+    } catch (err) {
+      setQrStatus({ ok: false, message: err.message });
     }
   }
 
@@ -469,6 +498,27 @@ export default function App() {
         )}
       </div>
 
+      {(authSession?.user?.role === 'security_guard' || authSession?.user?.role === 'admin') && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>QR Pass Verification</h3>
+          <form className="row" onSubmit={handleVerifyQr}>
+            <input
+              style={{ flex: 1, minWidth: 220 }}
+              placeholder="Scan or paste QR Token (VISQR-...)"
+              value={qrInput}
+              onChange={(e) => setQrInput(e.target.value)}
+              required
+            />
+            <button type="submit">Verify &amp; Check In</button>
+          </form>
+          {qrStatus && (
+            <p className={qrStatus.ok ? 'status-ok' : 'status-err'} style={{ marginBottom: 0 }}>
+              {qrStatus.message}
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="card">
         <h3 style={{ marginTop: 0 }}>
           Visitor History ({visitors.length}) {loading ? '• Loading...' : ''}
@@ -551,6 +601,7 @@ export default function App() {
             <div>
               <strong>{v.visitorName}</strong> — Flat {v.flatNumber} ({v.passCode}) •{' '}
               <span>{v.status}</span>
+              {v.qrToken ? ` • QR: ${v.qrToken}` : ''}
               {v.approvalRemarks ? ` • Remarks: ${v.approvalRemarks}` : ''}
               {v.status === 'checkedOut' && v.visitDurationMinutes !== undefined
                 ? ` • Duration: ${v.visitDurationMinutes}m`

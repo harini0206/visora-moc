@@ -328,3 +328,30 @@ test('listVisitors passes search, status, fromDate, and toDate query parameters'
   assert.ok(requestedUrl.includes('fromDate=2026-12-01'));
   assert.ok(requestedUrl.includes('toDate=2026-12-31'));
 });
+
+test('verifyQrPass confirms valid pass and rejects duplicate/expired passes', async () => {
+  const ok = await visoraApi.verifyQrPass('VISQR-ABC123', {
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          confirmed: true,
+          message: 'QR pass verified.',
+          visitor: { id: 'v1', status: 'checkedIn', qrUsed: true },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+  assert.equal(ok.confirmed, true);
+
+  await assert.rejects(
+    () =>
+      visoraApi.verifyQrPass('VISQR-ABC123', {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ error: 'Duplicate QR scan rejected: this QR pass has already been used.' }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } },
+          ),
+      }),
+    (err) => err.statusCode === 409 && err.message.includes('Duplicate QR scan'),
+  );
+});

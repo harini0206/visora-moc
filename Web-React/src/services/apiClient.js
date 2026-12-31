@@ -175,6 +175,18 @@ export const visoraApi = {
     }
     return data;
   },
+  verifyQrPass: async (qrToken, options = {}) => {
+    const data = await requestWithRetry('/api/visitors/verify-qr', {
+      method: 'POST',
+      body: { qrToken },
+      maxRetries: 0,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.visitor?.id) {
+      throw new ApiError('Unable to verify QR pass.');
+    }
+    return data;
+  },
   checkInVisitor: async (id, options = {}) => {
     const data = await requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/check-in`, {
       method: 'PATCH',

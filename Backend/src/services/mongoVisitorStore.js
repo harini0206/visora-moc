@@ -155,7 +155,7 @@ export class MongoVisitorStore {
     return result || null;
   }
 
-  async approve(id, { remarks = '', decidedBy = '' } = {}) {
+  async approve(id, { remarks = '', decidedBy = '', qrTtlSeconds = 86400 } = {}) {
     const existing = await this.findById(id);
     if (!existing) return null;
     if (existing.status !== 'expected') {
@@ -163,7 +163,11 @@ export class MongoVisitorStore {
       err.statusCode = 400;
       throw err;
     }
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const qrToken = `VISQR-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+    const qrExpiresAt = new Date(nowMs + qrTtlSeconds * 1000).toISOString();
+
     const result = await this.#collection().findOneAndUpdate(
       { id },
       {
@@ -172,11 +176,76 @@ export class MongoVisitorStore {
           approvalRemarks: typeof remarks === 'string' ? remarks.trim() : '',
           decidedBy,
           decidedAt: nowIso,
+          qrToken,
+          qrExpiresAt,
+          qrUsed: false,
+          qrUsedAt: null,
         },
       },
       { returnDocument: 'after', projection: { _id: 0 } },
     );
     return result || null;
+  }
+
+  async verifyQrPass(rawToken) {
+    const qrToken = typeof rawToken === 'string' ? rawToken.trim().toUpperCase() : '';
+    if (!qrToken) {
+      const err = new Error('QR pass token is required.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const col = this.#collection();
+    const existing = await col.findOne({ qrToken }, { projection: { _id: 0 } });
+    if (!existing) {
+      const err = new Error('Invalid QR pass: no matching visitor pass found.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (existing.status === 'rejected') {
+      const err = new Error('Rejected visitor QR pass cannot be accepted.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (
+      existing.qrUsed === true ||
+      existing.status === 'checkedIn' ||
+      existing.status === 'checkedOut'
+    ) {
+      const err = new Error('Duplicate QR scan rejected: this QR pass has already been used.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const expiresMs = Date.parse(existing.qrExpiresAt || '');
+    if (Number.isNaN(expiresMs) || Date.now() > expiresMs) {
+      const err = new Error('Expired QR pass: this pass is no longer valid.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const nowIso = new Date().toISOString();
+    const updated = await col.findOneAndUpdate(
+      { id: existing.id, qrUsed: { $ne: true } },
+      {
+        $set: {
+          qrUsed: true,
+          qrUsedAt: nowIso,
+          status: 'checkedIn',
+          checkInTime: nowIso,
+        },
+      },
+      { returnDocument: 'after', projection: { _id: 0 } },
+    );
+
+    if (!updated) {
+      const err = new Error('Duplicate QR scan rejected: this QR pass has already been used.');
+      err.statusCode = 409;
+      throw err;
+    }
+    return updated;
   }
 
   async reject(id, { remarks = '', decidedBy = '' } = {}) {

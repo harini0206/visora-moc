@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../models/visitor_entry.dart';
 import '../theme/app_theme.dart';
@@ -126,6 +127,51 @@ class VisitorDetailScreen extends StatelessWidget {
                   ),
                 ),
               ),
+              if (entry.qrToken.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      children: [
+                        Text(
+                          'Digital QR Gate Pass',
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: const Color(0xFFE5E9F7)),
+                          ),
+                          child: QrImageView(
+                            data: entry.qrToken,
+                            version: QrVersions.auto,
+                            size: 160,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SelectableText(
+                          entry.qrToken,
+                          style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          entry.qrUsed
+                              ? 'Status: Used (Single-use pass consumed)'
+                              : 'Valid until: ${_formatDateTime(entry.qrExpiresAt)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: entry.qrUsed ? colors.error : colors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 8),
               Text(
                 'Record ID: ${entry.id}',

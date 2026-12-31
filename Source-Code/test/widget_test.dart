@@ -15,6 +15,7 @@ import 'package:rainwater_calculator/screens/admin_screen.dart';
 import 'package:rainwater_calculator/screens/create_account_screen.dart';
 import 'package:rainwater_calculator/screens/forgot_password_screen.dart';
 import 'package:rainwater_calculator/screens/login_screen.dart';
+import 'package:rainwater_calculator/screens/qr_scanner_screen.dart';
 import 'package:rainwater_calculator/screens/visitor_detail_screen.dart';
 import 'package:rainwater_calculator/services/api_client.dart';
 import 'package:rainwater_calculator/widgets/visitor_card.dart';
@@ -421,5 +422,39 @@ void main() {
     expect(find.byType(VisitorDetailScreen), findsOneWidget);
     expect(find.text('AC Maintenance'), findsOneWidget);
     expect(find.text('Harini S'), findsOneWidget);
+  });
+
+  testWidgets('Approved visitor gets unique QR pass and QrScannerScreen rejects duplicate scans',
+      (tester) async {
+    final provider = VisitorProvider();
+    await provider.init();
+    provider.setPreviewRole(UserRole.resident);
+
+    final pending = provider.pendingApprovalVisitors.first;
+    await provider.approveVisitor(pending.id, remarks: 'QR Ready');
+
+    final approved = provider.allVisitors.firstWhere((v) => v.id == pending.id);
+    expect(approved.qrToken, startsWith('VISQR-'));
+
+    // Render VisitorDetailScreen with QR pass
+    await tester.pumpWidget(MaterialApp(home: VisitorDetailScreen(entry: approved)));
+    await tester.drag(find.byType(ListView), const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(find.text('Digital QR Gate Pass'), findsOneWidget);
+    expect(find.text(approved.qrToken), findsOneWidget);
+
+    // Switch to QrScannerScreen as security guard and verify once -> succeeds, twice -> rejected
+    provider.setPreviewRole(UserRole.securityGuard);
+    await tester.pumpWidget(MaterialApp(home: QrScannerScreen(provider: provider)));
+
+    await tester.enterText(find.byType(TextField), approved.qrToken);
+    await tester.tap(find.widgetWithText(FilledButton, 'Verify & Check In'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Verified!'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), approved.qrToken);
+    await tester.tap(find.widgetWithText(FilledButton, 'Verify & Check In'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Duplicate QR scan rejected'), findsOneWidget);
   });
 }
