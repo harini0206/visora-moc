@@ -7,7 +7,11 @@ import {
   normalizeBaseUrl,
   setBaseUrl,
 } from '../src/config/apiConfig.js';
-import { requestWithRetry, testBackendConnection } from '../src/services/apiClient.js';
+import {
+  requestWithRetry,
+  testBackendConnection,
+  visoraApi,
+} from '../src/services/apiClient.js';
 
 test('centralized base URL validation and normalization without hardcoded IPs', () => {
   assert.equal(normalizeBaseUrl('http://localhost:4000/'), 'http://localhost:4000');
@@ -59,4 +63,46 @@ test('returns readable timeout message on AbortError', async () => {
 
   assert.equal(result.ok, false);
   assert.match(result.message, /timed out/i);
+});
+
+test('registerAccount returns success on 201 and readable conflict on 409', async () => {
+  const created = await visoraApi.registerAccount(
+    {
+      name: 'Harini',
+      email: 'harini@example.com',
+      phone: '9876543210',
+      password: 'Password123',
+    },
+    {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            message: 'Account created successfully.',
+            user: { id: 'u1', name: 'Harini', email: 'harini@example.com' },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+    },
+  );
+  assert.equal(created.message, 'Account created successfully.');
+
+  await assert.rejects(
+    () =>
+      visoraApi.registerAccount(
+        {
+          name: 'Harini',
+          email: 'harini@example.com',
+          phone: '9876543210',
+          password: 'Password123',
+        },
+        {
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({ error: 'An account with this email ID already exists.' }),
+              { status: 409, headers: { 'Content-Type': 'application/json' } },
+            ),
+        },
+      ),
+    (err) => err.statusCode === 409 && err.message.includes('already exists'),
+  );
 });

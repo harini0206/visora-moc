@@ -2,6 +2,7 @@ import http from 'node:http';
 
 import { loadConfig } from './config/env.js';
 import { MongoConnectionManager } from './db/mongoClient.js';
+import { MongoUserStore } from './services/mongoUserStore.js';
 import { MongoVisitorStore } from './services/mongoVisitorStore.js';
 import { createRequestHandler } from './app.js';
 import { findAvailablePort } from './utils/port.js';
@@ -21,6 +22,7 @@ export async function startServer(overrides = {}) {
   await dbManager.connect();
 
   const store = new MongoVisitorStore(dbManager);
+  const userStore = new MongoUserStore(dbManager);
 
   let activePort = await findAvailablePort(config.port, config.host, {
     strict: config.strictPort,
@@ -30,6 +32,7 @@ export async function startServer(overrides = {}) {
     config,
     dbManager,
     store,
+    userStore,
     getPort: () => activePort,
   });
 

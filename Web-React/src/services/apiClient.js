@@ -151,4 +151,11 @@ export const visoraApi = {
       maxRetries: 1,
       ...options,
     }),
+  registerAccount: (payload, options = {}) =>
+    requestWithRetry('/api/auth/register', {
+      method: 'POST',
+      body: payload,
+      maxRetries: 0,
+      ...options,
+    }),
 };

@@ -4,6 +4,7 @@ export function createRequestHandler({
   config,
   dbManager,
   store,
+  userStore,
   startedAt = Date.now(),
   getPort = () => config.port,
 }) {
@@ -66,14 +67,32 @@ export function createRequestHandler({
         );
       }
 
-      // Guard all visitor API routes when database is disconnected
-      if (pathname.startsWith('/api/visitors') && !dbManager.isConnected()) {
+      // Guard all visitor and auth API routes when database is disconnected
+      if (
+        (pathname.startsWith('/api/visitors') || pathname.startsWith('/api/auth')) &&
+        !dbManager.isConnected()
+      ) {
         return sendJson(
           res,
           503,
           {
-            error: 'Database is disconnected. Cannot process visitor request.',
+            error: 'Database is disconnected. Cannot process request.',
             database: dbManager.getStatus(),
+          },
+          corsOrigin,
+        );
+      }
+
+      // Create account
+      if (req.method === 'POST' && pathname === '/api/auth/register') {
+        const body = await readJsonBody(req);
+        const user = await userStore.createAccount(body);
+        return sendJson(
+          res,
+          201,
+          {
+            message: 'Account created successfully.',
+            user,
           },
           corsOrigin,
         );

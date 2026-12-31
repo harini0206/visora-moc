@@ -7,7 +7,10 @@ import { MongoConnectionManager } from '../src/db/mongoClient.js';
 import { startServer } from '../src/server.js';
 
 function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
-  const records = [];
+  const collections = {
+    visitors: [],
+    users: [],
+  };
   let failNextConnect = shouldFailConnect;
   let failPing = false;
 
@@ -30,7 +33,8 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
             }
             return { ok: 1 };
           },
-          collection() {
+          collection(name = 'visitors') {
+            const records = collections[name] ?? (collections[name] = []);
             return {
               find(filter = {}) {
                 const matched = records.filter((r) => {
@@ -53,7 +57,9 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
                 };
               },
               async findOne(query) {
-                return records.find((r) => r.id === query.id) || null;
+                return records.find((r) =>
+                  Object.entries(query).every(([k, v]) => r[k] === v),
+                ) || null;
               },
               async insertOne(doc) {
                 records.unshift({ ...doc });
@@ -80,6 +86,7 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
 
   return {
     factory,
+    collections,
     setFailConnect(val) {
       failNextConnect = val;
     },
@@ -256,5 +263,88 @@ test('automatically resolves port conflict when preferred port is occupied', asy
   } finally {
     await closeAll();
     await new Promise((resolve) => blocker.close(resolve));
+  }
+});
+
+test('create account validates fields, hashes password in MongoDB, and prevents duplicate email/phone', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    // 1. Validation error (400)
+    const badRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'A',
+        email: 'bad-email',
+        phone: '123',
+        password: 'weak',
+      }),
+    });
+    assert.equal(badRes.status, 400);
+
+    // 2. Valid account creation (201)
+    const okRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Harini S',
+        email: 'Harini@Example.com',
+        phone: '+91 98765-43210',
+        password: 'Password123',
+      }),
+    });
+    assert.equal(okRes.status, 201);
+    const okJson = await okRes.json();
+    assert.equal(okJson.user.email, 'harini@example.com');
+    assert.equal(okJson.user.phone, '919876543210');
+    assert.equal(okJson.user.passwordHash, undefined);
+    assert.ok(mock.collections.users[0].passwordHash);
+
+    // 3. Duplicate email (409)
+    const dupEmailRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Another User',
+        email: 'harini@example.com',
+        phone: '9999988888',
+        password: 'Password123',
+      }),
+    });
+    assert.equal(dupEmailRes.status, 409);
+
+    // 4. Duplicate phone (409)
+    const dupPhoneRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Another User',
+        email: 'other@example.com',
+        phone: '919876543210',
+        password: 'Password123',
+      }),
+    });
+    assert.equal(dupPhoneRes.status, 409);
+  } finally {
+    await closeAll();
   }
 });

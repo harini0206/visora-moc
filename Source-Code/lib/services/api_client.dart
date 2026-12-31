@@ -153,6 +153,26 @@ class VisoraApiClient {
     _decodeSuccessMap(response);
   }
 
+  Future<Map<String, dynamic>> registerAccount({
+    required String name,
+    required String email,
+    required String phone,
+    required String password,
+  }) async {
+    final response = await _sendWithRetry(
+      method: 'POST',
+      uri: ApiConfig.endpoint('/api/auth/register'),
+      body: {
+        'name': name.trim(),
+        'email': email.trim(),
+        'phone': phone.trim(),
+        'password': password,
+      },
+      maxRetries: 0,
+    );
+    return _decodeSuccessMap(response);
+  }
+
   Future<http.Response> _sendWithRetry({
     required String method,
     required Uri uri,

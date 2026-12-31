@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rainwater_calculator/app.dart';
 import 'package:rainwater_calculator/core/api_config.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
+import 'package:rainwater_calculator/screens/create_account_screen.dart';
 import 'package:rainwater_calculator/services/api_client.dart';
 
 void main() {
@@ -79,5 +80,51 @@ void main() {
     expect(result.statusCode, 503);
     expect(result.message, contains('Database is disconnected'));
     expect(calls, 2); // 1 initial + 1 retry
+  });
+
+  testWidgets('CreateAccountScreen validates inputs and shows success or duplicate failure',
+      (tester) async {
+    var shouldConflict = false;
+    final mockClient = MockClient((request) async {
+      if (shouldConflict) {
+        return http.Response(
+          jsonEncode({'error': 'An account with this email ID already exists.'}),
+          409,
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'message': 'Account created successfully.',
+          'user': {'id': 'u1', 'name': 'Harini S'}
+        }),
+        201,
+      );
+    });
+
+    final api = VisoraApiClient(httpClient: mockClient);
+    await tester.pumpWidget(MaterialApp(home: CreateAccountScreen(apiClient: api)));
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Full Name'), 'Harini S');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Email ID'), 'harini@example.com');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Phone Number'), '9876543210');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Password'), 'Password123');
+
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Create Account'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Create Account'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Account created successfully.'), findsOneWidget);
+
+    shouldConflict = true;
+    await tester.enterText(find.widgetWithText(TextFormField, 'Full Name'), 'Harini S');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Email ID'), 'harini@example.com');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Phone Number'), '9876543210');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Password'), 'Password123');
+
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Create Account'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Create Account'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('An account with this email ID already exists.'), findsOneWidget);
   });
 }

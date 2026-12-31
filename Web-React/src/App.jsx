@@ -15,6 +15,12 @@ export default function App() {
   const [flatNumber, setFlatNumber] = useState('');
   const [purpose, setPurpose] = useState('guest');
 
+  const [acctName, setAcctName] = useState('');
+  const [acctEmail, setAcctEmail] = useState('');
+  const [acctPhone, setAcctPhone] = useState('');
+  const [acctPassword, setAcctPassword] = useState('');
+  const [acctStatus, setAcctStatus] = useState(null);
+
   async function refreshVisitors() {
     setLoading(true);
     setError('');
@@ -62,6 +68,26 @@ export default function App() {
     }
   }
 
+  async function handleCreateAccount(e) {
+    e.preventDefault();
+    setAcctStatus(null);
+    try {
+      const res = await visoraApi.registerAccount({
+        name: acctName,
+        email: acctEmail,
+        phone: acctPhone,
+        password: acctPassword,
+      });
+      setAcctStatus({ ok: true, message: res.message || 'Account created successfully.' });
+      setAcctName('');
+      setAcctEmail('');
+      setAcctPhone('');
+      setAcctPassword('');
+    } catch (err) {
+      setAcctStatus({ ok: false, message: err.message });
+    }
+  }
+
   useEffect(() => {
     handleTestConnection();
   }, []);
@@ -97,6 +123,48 @@ export default function App() {
           </p>
         )}
         {error && <p className="status-err">{error}</p>}
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Create Account</h3>
+        <form className="row" onSubmit={handleCreateAccount}>
+          <input
+            placeholder="Full Name"
+            value={acctName}
+            onChange={(e) => setAcctName(e.target.value)}
+            minLength={2}
+            required
+          />
+          <input
+            type="email"
+            placeholder="Email ID"
+            value={acctEmail}
+            onChange={(e) => setAcctEmail(e.target.value)}
+            required
+          />
+          <input
+            placeholder="Phone Number"
+            value={acctPhone}
+            onChange={(e) => setAcctPhone(e.target.value)}
+            required
+          />
+          <input
+            type="password"
+            placeholder="Password (min 8 chars)"
+            value={acctPassword}
+            onChange={(e) => setAcctPassword(e.target.value)}
+            minLength={8}
+            required
+          />
+          <button type="submit" className="secondary">
+            Create Account
+          </button>
+        </form>
+        {acctStatus && (
+          <p className={acctStatus.ok ? 'status-ok' : 'status-err'} style={{ marginBottom: 0 }}>
+            {acctStatus.message}
+          </p>
+        )}
       </div>
 
       <div className="card">
