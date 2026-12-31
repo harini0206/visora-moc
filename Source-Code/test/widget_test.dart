@@ -15,6 +15,7 @@ import 'package:rainwater_calculator/models/security_models.dart';
 import 'package:rainwater_calculator/models/sos_alert.dart';
 import 'package:rainwater_calculator/models/user_session.dart';
 import 'package:rainwater_calculator/models/visitor_entry.dart';
+import 'package:rainwater_calculator/models/visitor_report.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
 import 'package:rainwater_calculator/screens/admin_screen.dart';
 import 'package:rainwater_calculator/screens/create_account_screen.dart';
@@ -24,6 +25,7 @@ import 'package:rainwater_calculator/screens/login_screen.dart';
 import 'package:rainwater_calculator/screens/notifications_screen.dart';
 import 'package:rainwater_calculator/screens/parking_screen.dart';
 import 'package:rainwater_calculator/screens/qr_scanner_screen.dart';
+import 'package:rainwater_calculator/screens/reports_screen.dart';
 import 'package:rainwater_calculator/screens/security_guard_screen.dart';
 import 'package:rainwater_calculator/screens/sos_screen.dart';
 import 'package:rainwater_calculator/screens/visitor_detail_screen.dart';
@@ -653,5 +655,32 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: ParkingScreen(provider: provider)));
     expect(find.text('Community Parking Spaces'), findsOneWidget);
     expect(find.textContaining('P-A1 (Block A) • Reserved'), findsOneWidget);
+  });
+
+  testWidgets('ReportsScreen builds daily/weekly/monthly stats, filters by search, and exports CSV',
+      (tester) async {
+    final provider = VisitorProvider();
+    await provider.init();
+
+    final daily = provider.buildVisitorReport(period: ReportPeriod.daily);
+    expect(daily.totalVisitors, provider.totalCount);
+    expect(daily.toCsv(), contains('Pass Code,Visitor Name,Phone'));
+
+    final weekly = provider.buildVisitorReport(period: ReportPeriod.weekly);
+    expect(weekly.series.first.label, startsWith('Wk '));
+
+    final monthly = provider.buildVisitorReport(period: ReportPeriod.monthly);
+    expect(monthly.series, isNotEmpty);
+
+    await tester.pumpWidget(MaterialApp(home: ReportsScreen(provider: provider)));
+    expect(find.text('Analytics & Summaries'), findsOneWidget);
+
+    await tester.tap(find.text('Weekly'));
+    await tester.pumpAndSettle();
+    expect(find.text('Weekly Visitor Trend'), findsOneWidget);
+
+    await tester.tap(find.text('Export CSV'));
+    await tester.pumpAndSettle();
+    expect(find.text('Report Exported (CSV)'), findsOneWidget);
   });
 }

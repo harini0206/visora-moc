@@ -10,6 +10,7 @@ import '../models/security_models.dart';
 import '../models/sos_alert.dart';
 import '../models/user_session.dart';
 import '../models/visitor_entry.dart';
+import '../models/visitor_report.dart';
 import '../services/api_client.dart';
 import '../services/notification_service.dart';
 import '../services/visitor_storage_service.dart';
@@ -85,6 +86,13 @@ class VisitorProvider extends ChangeNotifier {
   int get reservedParkingCount =>
       _parkingSlots.where((s) => s.status == ParkingStatus.reserved).length;
   int get unreadNotificationCount => _notifications.where((n) => !n.read).length;
+
+  VisitorReport buildVisitorReport({
+    ReportPeriod period = ReportPeriod.daily,
+    String query = '',
+  }) {
+    return VisitorReport.fromEntries(_visitors, period: period, query: query);
+  }
 
   Future<void> refreshParkingSlots() async {
     if (!useRemoteBackend) return;

@@ -1749,3 +1749,89 @@ test('parking management displays available/occupied/reserved counts and allows 
     await closeAll();
   }
 });
+
+test('generates daily, weekly, and monthly visitor reports with search and CSV export', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    await fetch(`${baseUrl}/api/visitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visitorName: 'Report Guest A',
+        phone: '9876543210',
+        flatNumber: 'A-101',
+        residentName: 'Harini',
+        purpose: 'guest',
+        entryDate: '2026-12-30T10:00:00.000Z',
+        checkInNow: false,
+      }),
+    });
+    await fetch(`${baseUrl}/api/visitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visitorName: 'Report Delivery B',
+        phone: '9876543211',
+        flatNumber: 'B-202',
+        residentName: 'Kumar',
+        purpose: 'delivery',
+        entryDate: '2026-12-31T10:00:00.000Z',
+        checkInNow: true,
+      }),
+    });
+
+    // Daily report
+    const dailyRes = await fetch(`${baseUrl}/api/reports/visitors?period=daily`);
+    assert.equal(dailyRes.status, 200);
+    const dailyJson = await dailyRes.json();
+    assert.equal(dailyJson.report.summary.totalVisitors, 2);
+    assert.equal(dailyJson.report.series.length, 2);
+    assert.equal(dailyJson.report.byPurpose.guest, 1);
+    assert.equal(dailyJson.report.byPurpose.delivery, 1);
+
+    // Weekly report with search filter
+    const weeklyRes = await fetch(
+      `${baseUrl}/api/reports/visitors?period=weekly&q=${encodeURIComponent('B-202')}`,
+    );
+    assert.equal(weeklyRes.status, 200);
+    const weeklyJson = await weeklyRes.json();
+    assert.equal(weeklyJson.report.summary.totalVisitors, 1);
+    assert.match(weeklyJson.report.series[0].label, /^Wk /);
+
+    // Monthly report
+    const monthlyRes = await fetch(`${baseUrl}/api/reports/visitors?period=monthly`);
+    assert.equal(monthlyRes.status, 200);
+    const monthlyJson = await monthlyRes.json();
+    assert.equal(monthlyJson.report.series[0].label, '2026-12');
+
+    // CSV export
+    const csvRes = await fetch(`${baseUrl}/api/reports/visitors?period=daily&format=csv`);
+    assert.equal(csvRes.status, 200);
+    assert.match(csvRes.headers.get('content-type') || '', /text\/csv/);
+    const csvText = await csvRes.text();
+    assert.ok(csvText.includes('Pass Code,Visitor Name,Phone'));
+    assert.ok(csvText.includes('Report Guest A'));
+    assert.ok(csvText.includes('Report Delivery B'));
+  } finally {
+    await closeAll();
+  }
+});

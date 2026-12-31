@@ -10,6 +10,7 @@ import '../models/parking_slot.dart';
 import '../models/security_models.dart';
 import '../models/sos_alert.dart';
 import '../models/visitor_entry.dart';
+import '../models/visitor_report.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message, {this.statusCode, this.isRetryable = false});
@@ -492,6 +493,23 @@ class VisoraApiClient {
       throw const ApiException('Database did not confirm parking slot update.');
     }
     return ParkingSlot.fromJson(slot);
+  }
+
+  Future<String> exportVisitorReportCsv({
+    required ReportPeriod period,
+    String query = '',
+  }) async {
+    final params = <String, String>{
+      'period': period.apiValue,
+      'format': 'csv',
+      if (query.trim().isNotEmpty) 'q': query.trim(),
+    };
+    final response = await _sendWithRetry(
+      method: 'GET',
+      uri: ApiConfig.endpoint('/api/reports/visitors', params),
+      maxRetries: ApiConfig.maxGetRetries,
+    );
+    return response.body;
   }
 
   Future<VisitorEntry> checkInVisitor(String id) async {

@@ -72,6 +72,10 @@ export default function App() {
   const [parkingSlots, setParkingSlots] = useState([]);
   const [parkingStatusMsg, setParkingStatusMsg] = useState(null);
 
+  const [reportPeriod, setReportPeriod] = useState('daily');
+  const [reportQuery, setReportQuery] = useState('');
+  const [visitorReport, setVisitorReport] = useState(null);
+
   const [acctName, setAcctName] = useState('');
   const [acctEmail, setAcctEmail] = useState('');
   const [acctPhone, setAcctPhone] = useState('');
@@ -100,17 +104,21 @@ export default function App() {
       const fromDate = overrides.fromDate !== undefined ? overrides.fromDate : historyFromDate;
       const toDate = overrides.toDate !== undefined ? overrides.toDate : historyToDate;
 
-      const [listData, summaryData, notifData, fbData, sosData, parkData] = await Promise.all([
-        visoraApi.listVisitors({ q, status, fromDate, toDate }),
-        visoraApi.getDashboardSummary(),
-        visoraApi.listNotifications().catch((notifErr) => {
-          setNotifError(`Notification sync failed: ${notifErr.message}`);
-          return { notifications: [] };
-        }),
-        visoraApi.listFeedback().catch(() => ({ feedback: [] })),
-        visoraApi.listSosAlerts().catch(() => ({ alerts: [], contacts: [] })),
-        visoraApi.listParkingSlots().catch(() => ({ summary: null, slots: [] })),
-      ]);
+      const [listData, summaryData, notifData, fbData, sosData, parkData, reportData] =
+        await Promise.all([
+          visoraApi.listVisitors({ q, status, fromDate, toDate }),
+          visoraApi.getDashboardSummary(),
+          visoraApi.listNotifications().catch((notifErr) => {
+            setNotifError(`Notification sync failed: ${notifErr.message}`);
+            return { notifications: [] };
+          }),
+          visoraApi.listFeedback().catch(() => ({ feedback: [] })),
+          visoraApi.listSosAlerts().catch(() => ({ alerts: [], contacts: [] })),
+          visoraApi.listParkingSlots().catch(() => ({ summary: null, slots: [] })),
+          visoraApi
+            .getVisitorReport({ period: reportPeriod, q: reportQuery })
+            .catch(() => ({ report: null })),
+        ]);
       setVisitors(listData.visitors || []);
       if (summaryData?.summary) {
         setSummary(summaryData.summary);
@@ -132,6 +140,9 @@ export default function App() {
       }
       if (parkData?.slots) {
         setParkingSlots(parkData.slots);
+      }
+      if (reportData?.report) {
+        setVisitorReport(reportData.report);
       }
     } catch (err) {
       setError(err.message);
@@ -986,6 +997,66 @@ export default function App() {
               )}
           </div>
         ))}
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Visitor Reports (Daily / Weekly / Monthly)</h3>
+        <div className="row" style={{ marginBottom: 12 }}>
+          <select value={reportPeriod} onChange={(e) => setReportPeriod(e.target.value)}>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+          </select>
+          <input
+            placeholder="Search report..."
+            value={reportQuery}
+            onChange={(e) => setReportQuery(e.target.value)}
+          />
+          <button
+            type="button"
+            onClick={() =>
+              visoraApi
+                .getVisitorReport({ period: reportPeriod, q: reportQuery })
+                .then((d) => setVisitorReport(d.report))
+                .catch((err) => setError(err.message))
+            }
+          >
+            Generate Report
+          </button>
+          <a
+            href={visoraApi.getVisitorReportCsvUrl({ period: reportPeriod, q: reportQuery })}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <button type="button" className="secondary">
+              Export CSV
+            </button>
+          </a>
+        </div>
+        {visitorReport && (
+          <div>
+            <p style={{ fontSize: 13 }}>
+              Total: <strong>{visitorReport.summary.totalVisitors}</strong> • Inside:{' '}
+              <strong>{visitorReport.summary.currentlyInside}</strong> • Checked Out:{' '}
+              <strong>{visitorReport.summary.checkedOut}</strong> • Avg Duration:{' '}
+              <strong>{visitorReport.summary.averageDurationMinutes}m</strong>
+            </p>
+            {visitorReport.series.map((b) => (
+              <div key={b.label} className="row" style={{ marginBottom: 6 }}>
+                <span style={{ width: 110, fontSize: 12 }}>{b.label}</span>
+                <div
+                  style={{
+                    height: 12,
+                    width: `${Math.max(16, b.count * 24)}px`,
+                    background: 'linear-gradient(90deg, var(--blue), var(--purple))',
+                    borderRadius: 6,
+                  }}
+                />
+                <span style={{ fontSize: 12, fontWeight: 700 }}>{b.count}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="card">

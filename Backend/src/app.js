@@ -1,4 +1,5 @@
 import { hasPermission } from './auth/roles.js';
+import { buildVisitorReport, formatVisitorReportCsv } from './services/reportService.js';
 import { EMERGENCY_CONTACTS } from './services/sosStore.js';
 import { readJsonBody, sendJson } from './utils/http.js';
 import { signJwt, verifyJwt } from './utils/jwt.js';
@@ -92,6 +93,7 @@ export function createRequestHandler({
           pathname.startsWith('/api/feedback') ||
           pathname.startsWith('/api/sos') ||
           pathname.startsWith('/api/parking') ||
+          pathname.startsWith('/api/reports') ||
           pathname.startsWith('/api/auth') ||
           pathname.startsWith('/api/admin')) &&
         !dbManager.isConnected()
@@ -233,6 +235,30 @@ export function createRequestHandler({
       if (req.method === 'GET' && pathname === '/api/dashboard/summary') {
         const summary = await store.getDashboardSummary();
         return sendJson(res, 200, { summary }, corsOrigin);
+      }
+
+      // Visitor Reports (daily, weekly, monthly + search + CSV/JSON export)
+      if (req.method === 'GET' && pathname === '/api/reports/visitors') {
+        const period = url.searchParams.get('period') || 'daily';
+        const q = url.searchParams.get('q') || '';
+        const format = (url.searchParams.get('format') || 'json').toLowerCase();
+
+        const allRecords = await store.list();
+        const report = buildVisitorReport(allRecords, { period, q });
+
+        if (format === 'csv') {
+          const csv = formatVisitorReportCsv(report);
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="visora-visitor-report.csv"',
+            'Content-Length': Buffer.byteLength(csv),
+            'Access-Control-Allow-Origin': corsOrigin,
+          });
+          res.end(csv);
+          return;
+        }
+
+        return sendJson(res, 200, { report }, corsOrigin);
       }
 
       // Notifications

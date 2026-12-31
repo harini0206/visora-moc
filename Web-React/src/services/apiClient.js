@@ -137,6 +137,14 @@ export const visoraApi = {
   testConnection: testBackendConnection,
   getDashboardSummary: (options = {}) =>
     requestWithRetry('/api/dashboard/summary', { method: 'GET', ...options }),
+  getVisitorReport: ({ period = 'daily', q = '' } = {}, options = {}) =>
+    requestWithRetry('/api/reports/visitors', {
+      method: 'GET',
+      query: { period, q, format: 'json' },
+      ...options,
+    }),
+  getVisitorReportCsvUrl: ({ period = 'daily', q = '' } = {}) =>
+    buildApiUrl('/api/reports/visitors', { period, q, format: 'csv' }),
   listNotifications: (options = {}) =>
     requestWithRetry('/api/notifications', { method: 'GET', ...options }),
   markNotificationRead: (id, options = {}) =>

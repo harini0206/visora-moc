@@ -10,6 +10,7 @@ import 'login_screen.dart';
 import 'notifications_screen.dart';
 import 'parking_screen.dart';
 import 'qr_scanner_screen.dart';
+import 'reports_screen.dart';
 import 'sos_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
@@ -253,6 +254,22 @@ class DashboardScreen extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.local_parking),
                     label: const Text('Parking'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => ReportsScreen(provider: provider),
+                        ),
+                      );
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white54),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                    icon: const Icon(Icons.bar_chart),
+                    label: const Text('Reports'),
                   ),
                   FilledButton.icon(
                     onPressed: () {

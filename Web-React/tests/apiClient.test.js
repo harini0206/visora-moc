@@ -514,3 +514,32 @@ test('listParkingSlots and updateParkingSlot return summary and persist changes'
   assert.equal(updated.confirmed, true);
   assert.equal(updated.slot.status, 'occupied');
 });
+
+test('getVisitorReport and getVisitorReportCsvUrl support daily/weekly/monthly, search, and export', async () => {
+  let requestedUrl = '';
+  const data = await visoraApi.getVisitorReport(
+    { period: 'monthly', q: 'A-101' },
+    {
+      fetchImpl: async (url) => {
+        requestedUrl = url;
+        return new Response(
+          JSON.stringify({
+            report: {
+              period: 'monthly',
+              summary: { totalVisitors: 3, currentlyInside: 1, checkedOut: 2, averageDurationMinutes: 25 },
+              series: [{ label: '2026-12', count: 3 }],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    },
+  );
+  assert.equal(data.report.summary.totalVisitors, 3);
+  assert.ok(requestedUrl.includes('period=monthly'));
+  assert.ok(requestedUrl.includes('q=A-101'));
+
+  const csvUrl = visoraApi.getVisitorReportCsvUrl({ period: 'weekly', q: 'A-101' });
+  assert.ok(csvUrl.includes('period=weekly'));
+  assert.ok(csvUrl.includes('format=csv'));
+});
