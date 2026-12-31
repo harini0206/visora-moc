@@ -355,3 +355,32 @@ test('verifyQrPass confirms valid pass and rejects duplicate/expired passes', as
     (err) => err.statusCode === 409 && err.message.includes('Duplicate QR scan'),
   );
 });
+
+test('listNotifications and markNotificationRead handle delivery statuses safely', async () => {
+  const list = await visoraApi.listNotifications({
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          count: 1,
+          notifications: [
+            { id: 'n1', type: 'visitor_request', title: 'New Visitor Request', status: 'delivered', read: false },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+  assert.equal(list.count, 1);
+  assert.equal(list.notifications[0].status, 'delivered');
+
+  const marked = await visoraApi.markNotificationRead('n1', {
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          confirmed: true,
+          notification: { id: 'n1', read: true },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+  assert.equal(marked.notification.read, true);
+});

@@ -34,6 +34,13 @@ export default function App() {
   const [qrInput, setQrInput] = useState('');
   const [qrStatus, setQrStatus] = useState(null);
 
+  const [notifications, setNotifications] = useState([]);
+  const [notifPerm, setNotifPerm] = useState(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return window.Notification.permission;
+  });
+  const [notifError, setNotifError] = useState('');
+
   const [acctName, setAcctName] = useState('');
   const [acctEmail, setAcctEmail] = useState('');
   const [acctPhone, setAcctPhone] = useState('');
@@ -62,13 +69,20 @@ export default function App() {
       const fromDate = overrides.fromDate !== undefined ? overrides.fromDate : historyFromDate;
       const toDate = overrides.toDate !== undefined ? overrides.toDate : historyToDate;
 
-      const [listData, summaryData] = await Promise.all([
+      const [listData, summaryData, notifData] = await Promise.all([
         visoraApi.listVisitors({ q, status, fromDate, toDate }),
         visoraApi.getDashboardSummary(),
+        visoraApi.listNotifications().catch((notifErr) => {
+          setNotifError(`Notification sync failed: ${notifErr.message}`);
+          return { notifications: [] };
+        }),
       ]);
       setVisitors(listData.visitors || []);
       if (summaryData?.summary) {
         setSummary(summaryData.summary);
+      }
+      if (notifData?.notifications) {
+        setNotifications(notifData.notifications);
       }
     } catch (err) {
       setError(err.message);
@@ -223,6 +237,24 @@ export default function App() {
     }
   }
 
+  async function handleRequestNotifPermission() {
+    setNotifError('');
+    try {
+      if (typeof window === 'undefined' || !('Notification' in window)) {
+        setNotifPerm('unsupported');
+        setNotifError('Browser notifications are not supported here. Alerts remain visible in-app.');
+        return;
+      }
+      const res = await window.Notification.requestPermission();
+      setNotifPerm(res);
+      if (res === 'denied') {
+        setNotifError('Notification permission denied. Alerts remain visible in-app.');
+      }
+    } catch {
+      setNotifError('Unable to request notification permission safely.');
+    }
+  }
+
   async function handleResetPassword(e) {
     e.preventDefault();
     setResetStatus(null);
@@ -250,6 +282,24 @@ export default function App() {
       await refreshVisitors();
     } catch (err) {
       setQrStatus({ ok: false, message: err.message });
+    }
+  }
+
+  async function handleRequestNotifPermission() {
+    setNotifError('');
+    try {
+      if (typeof window === 'undefined' || !('Notification' in window)) {
+        setNotifPerm('unsupported');
+        setNotifError('Browser notifications are not supported here. Alerts remain visible in-app.');
+        return;
+      }
+      const res = await window.Notification.requestPermission();
+      setNotifPerm(res);
+      if (res === 'denied') {
+        setNotifError('Notification permission denied. Alerts remain visible in-app.');
+      }
+    } catch {
+      setNotifError('Unable to request notification permission safely.');
     }
   }
 
@@ -518,6 +568,48 @@ export default function App() {
           )}
         </div>
       )}
+
+      <div className="card">
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <h3 style={{ margin: 0 }}>Notifications ({notifications.length})</h3>
+          <div className="row">
+            <span>Permission: {notifPerm}</span>
+            <button type="button" onClick={handleRequestNotifPermission}>
+              Enable Alerts
+            </button>
+          </div>
+        </div>
+        {notifError && <p className="status-err">{notifError}</p>}
+        {notifications.slice(0, 5).map((n) => (
+          <div
+            key={n.id}
+            className="row"
+            style={{
+              justifyContent: 'space-between',
+              padding: '8px 0',
+              borderBottom: '1px solid var(--border)',
+            }}
+          >
+            <div>
+              <strong>{n.title}</strong> ({n.status}) — {n.message}
+              {n.error ? ` • ${n.error}` : ''}
+            </div>
+            {!n.read && (
+              <button
+                type="button"
+                onClick={() =>
+                  visoraApi
+                    .markNotificationRead(n.id)
+                    .then(() => refreshVisitors())
+                    .catch((e) => setNotifError(e.message))
+                }
+              >
+                Mark Read
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
 
       <div className="card">
         <h3 style={{ marginTop: 0 }}>

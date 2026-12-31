@@ -3,24 +3,31 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../core/api_config.dart';
+import '../models/app_notification.dart';
 import '../models/user_session.dart';
 import '../models/visitor_entry.dart';
 import '../services/api_client.dart';
+import '../services/notification_service.dart';
 import '../services/visitor_storage_service.dart';
 
 class VisitorProvider extends ChangeNotifier {
   VisitorProvider({
     VisitorStorageService? storage,
     VisoraApiClient? apiClient,
+    NotificationService? notificationService,
     this.useRemoteBackend = false,
   })  : _storage = storage ?? VisitorStorageService(),
-        _apiClient = apiClient ?? VisoraApiClient();
+        _apiClient = apiClient ?? VisoraApiClient(),
+        _notificationService = notificationService ?? NotificationService();
 
   final VisitorStorageService _storage;
   final VisoraApiClient _apiClient;
+  final NotificationService _notificationService;
   final bool useRemoteBackend;
 
   final List<VisitorEntry> _visitors = [];
+  final List<AppNotification> _notifications = [];
+  String? _lastNotificationStatus;
   bool _isLoading = true;
   bool _isTestingConnection = false;
   String? _lastError;
@@ -56,6 +63,72 @@ class VisitorProvider extends ChangeNotifier {
   DateTime? get toDateFilter => _toDateFilter;
 
   List<VisitorEntry> get allVisitors => List.unmodifiable(_visitors);
+  List<AppNotification> get notifications => List.unmodifiable(_notifications);
+  int get unreadNotificationCount => _notifications.where((n) => !n.read).length;
+  NotificationPermissionState get notificationPermission => _notificationService.permission;
+  String? get lastNotificationStatus => _lastNotificationStatus;
+
+  Future<NotificationPermissionState> requestNotificationPermission({
+    bool simulateDenied = false,
+  }) async {
+    final state = await _notificationService.requestPermission(simulateDenied: simulateDenied);
+    _lastNotificationStatus = state == NotificationPermissionState.granted
+        ? 'Notifications enabled.'
+        : 'Notifications ${state.label.toLowerCase()}. Alerts will be logged in-app safely.';
+    notifyListeners();
+    return state;
+  }
+
+  void _emitNotification({
+    required NotificationType type,
+    required String title,
+    required String message,
+    String visitorId = '',
+    String flatNumber = '',
+  }) {
+    final notif = _notificationService.dispatchSafe(
+      type: type,
+      title: title,
+      message: message,
+      visitorId: visitorId,
+      flatNumber: flatNumber,
+    );
+    _notifications.insert(0, notif);
+    _lastNotificationStatus = notif.status == NotificationDeliveryStatus.delivered
+        ? '${notif.title}: ${notif.status.label}'
+        : (notif.error ?? notif.status.label);
+  }
+
+  Future<void> markNotificationRead(String id) async {
+    final idx = _notifications.indexWhere((n) => n.id == id);
+    if (idx != -1) {
+      _notifications[idx] = _notifications[idx].copyWith(read: true);
+      notifyListeners();
+    }
+    if (useRemoteBackend) {
+      try {
+        await _apiClient.markNotificationRead(id);
+      } on ApiException catch (e) {
+        _lastNotificationStatus = 'Could not sync read status: ${e.message}';
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> refreshNotifications() async {
+    if (!useRemoteBackend) return;
+    try {
+      final remote = await _apiClient.fetchNotifications();
+      _notifications
+        ..clear()
+        ..addAll(remote);
+      _lastNotificationStatus = 'Notifications synced from backend.';
+      notifyListeners();
+    } on ApiException catch (e) {
+      _lastNotificationStatus = 'Notification sync failed: ${e.message}';
+      notifyListeners();
+    }
+  }
 
   List<VisitorEntry> get activeInsideVisitors => _visitors
       .where((v) => v.status == VisitorStatus.checkedIn)
@@ -259,6 +332,13 @@ class VisitorProvider extends ChangeNotifier {
     );
 
     _visitors.insert(0, entry);
+    _emitNotification(
+      type: NotificationType.visitorRequest,
+      title: 'New Visitor Request',
+      message: '${entry.visitorName} (${entry.purpose.label}) for Flat ${entry.flatNumber}',
+      visitorId: entry.id,
+      flatNumber: entry.flatNumber,
+    );
     notifyListeners();
     await _storage.saveVisitors(_visitors);
     return entry;
@@ -293,6 +373,13 @@ class VisitorProvider extends ChangeNotifier {
       qrToken: token,
       qrExpiresAt: now.add(const Duration(hours: 24)),
       qrUsed: false,
+    );
+    _emitNotification(
+      type: NotificationType.visitorApproved,
+      title: 'Visitor Approved',
+      message: '${_visitors[index].visitorName} (Flat ${_visitors[index].flatNumber}) was approved.',
+      visitorId: _visitors[index].id,
+      flatNumber: _visitors[index].flatNumber,
     );
     notifyListeners();
     await _storage.saveVisitors(_visitors);
@@ -374,6 +461,13 @@ class VisitorProvider extends ChangeNotifier {
       approvalRemarks: remarks.trim(),
       decidedAt: DateTime.now(),
     );
+    _emitNotification(
+      type: NotificationType.visitorRejected,
+      title: 'Visitor Rejected',
+      message: '${_visitors[index].visitorName} (Flat ${_visitors[index].flatNumber}) was rejected.',
+      visitorId: _visitors[index].id,
+      flatNumber: _visitors[index].flatNumber,
+    );
     notifyListeners();
     await _storage.saveVisitors(_visitors);
   }
@@ -453,6 +547,13 @@ class VisitorProvider extends ChangeNotifier {
       checkOutTime: now,
       visitDurationSeconds: safeSeconds,
       visitDurationMinutes: safeMinutes,
+    );
+    _emitNotification(
+      type: NotificationType.visitorCheckout,
+      title: 'Visitor Checked Out',
+      message: '${current.visitorName} checked out from Flat ${current.flatNumber} (${safeMinutes}m).',
+      visitorId: current.id,
+      flatNumber: current.flatNumber,
     );
     notifyListeners();
     await _storage.saveVisitors(_visitors);

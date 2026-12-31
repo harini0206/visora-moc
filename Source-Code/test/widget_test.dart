@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:rainwater_calculator/app.dart';
 import 'package:rainwater_calculator/core/api_config.dart';
+import 'package:rainwater_calculator/models/app_notification.dart';
 import 'package:rainwater_calculator/models/user_session.dart';
 import 'package:rainwater_calculator/models/visitor_entry.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
@@ -15,6 +16,7 @@ import 'package:rainwater_calculator/screens/admin_screen.dart';
 import 'package:rainwater_calculator/screens/create_account_screen.dart';
 import 'package:rainwater_calculator/screens/forgot_password_screen.dart';
 import 'package:rainwater_calculator/screens/login_screen.dart';
+import 'package:rainwater_calculator/screens/notifications_screen.dart';
 import 'package:rainwater_calculator/screens/qr_scanner_screen.dart';
 import 'package:rainwater_calculator/screens/visitor_detail_screen.dart';
 import 'package:rainwater_calculator/services/api_client.dart';
@@ -456,5 +458,53 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Verify & Check In'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Duplicate QR scan rejected'), findsOneWidget);
+  });
+
+  testWidgets('Notifications track request, approval, rejection, checkout & handle denied permission safely',
+      (tester) async {
+    final provider = VisitorProvider();
+    await provider.init();
+    provider.setPreviewRole(UserRole.admin);
+
+    // 1. New request -> delivered notification
+    final guest = await provider.addVisitor(
+      visitorName: 'Alert Guest',
+      phone: '9876543210',
+      flatNumber: 'F-101',
+      residentName: 'Harini',
+      purpose: VisitorPurpose.guest,
+      checkInNow: false,
+    );
+    expect(provider.notifications.first.type, NotificationType.visitorRequest);
+    expect(provider.notifications.first.status, NotificationDeliveryStatus.delivered);
+
+    // 2. Approval -> delivered notification
+    await provider.approveVisitor(guest.id, remarks: 'OK');
+    expect(provider.notifications.first.type, NotificationType.visitorApproved);
+
+    // 3. Check-in + Check-out -> checkout notification
+    await provider.checkInVisitor(guest.id);
+    await provider.checkOutVisitor(guest.id);
+    expect(provider.notifications.first.type, NotificationType.visitorCheckout);
+
+    // 4. Denied permission handled safely without crashing
+    await provider.requestNotificationPermission(simulateDenied: true);
+    expect(provider.notificationPermission, NotificationPermissionState.denied);
+
+    final rejectedGuest = await provider.addVisitor(
+      visitorName: 'Alert Guest 2',
+      phone: '9876543211',
+      flatNumber: 'F-102',
+      residentName: 'Harini',
+      purpose: VisitorPurpose.delivery,
+      checkInNow: false,
+    );
+    await provider.rejectVisitor(rejectedGuest.id, remarks: 'No');
+    expect(provider.notifications.first.type, NotificationType.visitorRejected);
+    expect(provider.notifications.first.status, NotificationDeliveryStatus.permissionDenied);
+
+    await tester.pumpWidget(MaterialApp(home: NotificationsScreen(provider: provider)));
+    expect(find.text('Permission: Denied'), findsOneWidget);
+    expect(find.textContaining('Permission Denied'), findsAtLeastNWidgets(1));
   });
 }

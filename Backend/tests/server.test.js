@@ -5,12 +5,14 @@ import { EventEmitter } from 'node:events';
 
 import { MongoConnectionManager } from '../src/db/mongoClient.js';
 import { EmailService } from '../src/services/emailService.js';
+import { NotificationService } from '../src/services/notificationService.js';
 import { startServer } from '../src/server.js';
 
 function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
   const collections = {
     visitors: [],
     users: [],
+    notifications: [],
   };
   let failNextConnect = shouldFailConnect;
   let failPing = false;
@@ -1188,6 +1190,142 @@ test('generates unique QR pass on approval and rejects duplicate or expired QR s
     });
     assert.equal(expScan.status, 400);
     assert.match((await expScan.json()).error, /Expired QR pass/i);
+  } finally {
+    await closeAll();
+  }
+});
+
+test('emits notifications for request, approval, rejection, and check-out and handles delivery failures safely', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  let failDispatch = false;
+  const notificationService = new NotificationService(dbManager, {
+    logger: { log() {}, error() {} },
+    dispatcher: async () => {
+      if (failDispatch) {
+        throw new Error('Push gateway unreachable');
+      }
+    },
+  });
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+    notificationService,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    async function createAndLogin(name, email, phone, role) {
+      await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, phone, password: 'Password123', role }),
+      });
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'Password123' }),
+      });
+      return res.json();
+    }
+
+    const resAuth = await createAndLogin('Res', 'nres@visora.app', '9888888881', 'resident');
+    const guardAuth = await createAndLogin('Guard', 'nguard@visora.app', '9888888882', 'security_guard');
+
+    // 1. New visitor request -> notification delivered
+    const v1 = (
+      await (
+        await fetch(`${baseUrl}/api/visitors`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitorName: 'Notif Guest 1',
+            phone: '9876543210',
+            flatNumber: 'A-101',
+            residentName: 'Res',
+            purpose: 'guest',
+            checkInNow: false,
+          }),
+        })
+      ).json()
+    ).visitor;
+
+    // 2. Approval -> notification delivered
+    await fetch(`${baseUrl}/api/visitors/${v1.id}/approve`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resAuth.token}` },
+      body: JSON.stringify({ remarks: 'Welcome' }),
+    });
+
+    // 3. Check-in + Check-out -> checkout notification delivered
+    await fetch(`${baseUrl}/api/visitors/${v1.id}/check-in`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${guardAuth.token}` },
+    });
+    await fetch(`${baseUrl}/api/visitors/${v1.id}/check-out`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${guardAuth.token}` },
+    });
+
+    // 4. Rejection when push gateway fails -> notification marked 'failed' safely without crashing
+    failDispatch = true;
+    const v2 = (
+      await (
+        await fetch(`${baseUrl}/api/visitors`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitorName: 'Notif Guest 2',
+            phone: '9876543211',
+            flatNumber: 'A-102',
+            residentName: 'Res',
+            purpose: 'delivery',
+            checkInNow: false,
+          }),
+        })
+      ).json()
+    ).visitor;
+
+    const rejRes = await fetch(`${baseUrl}/api/visitors/${v2.id}/reject`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resAuth.token}` },
+      body: JSON.stringify({ remarks: 'Not expected' }),
+    });
+    assert.equal(rejRes.status, 200);
+
+    const listRes = await fetch(`${baseUrl}/api/notifications`);
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.count, 5);
+    const types = listJson.notifications.map((n) => n.type);
+    assert.ok(types.includes('visitor_request'));
+    assert.ok(types.includes('visitor_approved'));
+    assert.ok(types.includes('visitor_checkout'));
+    assert.ok(types.includes('visitor_rejected'));
+
+    const failedNotif = listJson.notifications.find((n) => n.status === 'failed');
+    assert.ok(failedNotif);
+    assert.match(failedNotif.error, /Push gateway unreachable/i);
+
+    // 5. Mark notification read
+    const readRes = await fetch(`${baseUrl}/api/notifications/${failedNotif.id}/read`, {
+      method: 'PATCH',
+    });
+    assert.equal(readRes.status, 200);
+    assert.equal((await readRes.json()).notification.read, true);
   } finally {
     await closeAll();
   }

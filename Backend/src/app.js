@@ -15,6 +15,7 @@ export function createRequestHandler({
   store,
   userStore,
   emailService,
+  notificationService,
   startedAt = Date.now(),
   getPort = () => config.port,
 }) {
@@ -77,10 +78,11 @@ export function createRequestHandler({
         );
       }
 
-      // Guard all visitor, dashboard, auth, and admin API routes when database is disconnected
+      // Guard all visitor, dashboard, notification, auth, and admin API routes when database is disconnected
       if (
         (pathname.startsWith('/api/visitors') ||
           pathname.startsWith('/api/dashboard') ||
+          pathname.startsWith('/api/notifications') ||
           pathname.startsWith('/api/auth') ||
           pathname.startsWith('/api/admin')) &&
         !dbManager.isConnected()
@@ -224,6 +226,26 @@ export function createRequestHandler({
         return sendJson(res, 200, { summary }, corsOrigin);
       }
 
+      // Notifications
+      if (req.method === 'GET' && pathname === '/api/notifications') {
+        const unreadOnly = url.searchParams.get('unreadOnly') === 'true';
+        const notifications = notificationService
+          ? await notificationService.list({ unreadOnly })
+          : [];
+        return sendJson(res, 200, { count: notifications.length, notifications }, corsOrigin);
+      }
+
+      const notifReadMatch = pathname.match(/^\/api\/notifications\/([^/]+)\/read$/);
+      if (notifReadMatch && req.method === 'PATCH') {
+        const updated = notificationService
+          ? await notificationService.markRead(decodeURIComponent(notifReadMatch[1]))
+          : null;
+        if (!updated) {
+          return sendJson(res, 404, { error: 'Notification not found' }, corsOrigin);
+        }
+        return sendJson(res, 200, { confirmed: true, notification: updated }, corsOrigin);
+      }
+
       // List visitors (with status, search query, and date filters)
       if (req.method === 'GET' && pathname === '/api/visitors') {
         const status = url.searchParams.get('status') || undefined;
@@ -290,6 +312,15 @@ export function createRequestHandler({
           );
         }
         const created = await store.create(body);
+        const notification = notificationService
+          ? await notificationService.notify({
+              type: 'visitor_request',
+              title: 'New Visitor Request',
+              message: `${created.visitorName} (${created.purpose}) for Flat ${created.flatNumber}`,
+              visitorId: created.id,
+              flatNumber: created.flatNumber,
+            })
+          : null;
         return sendJson(
           res,
           201,
@@ -297,6 +328,7 @@ export function createRequestHandler({
             confirmed: true,
             message: 'Visitor entry saved successfully.',
             visitor: created,
+            notification,
           },
           corsOrigin,
         );
@@ -412,6 +444,15 @@ export function createRequestHandler({
         if (!updated) {
           return sendJson(res, 404, { error: 'Visitor not found' }, corsOrigin);
         }
+        const notification = notificationService
+          ? await notificationService.notify({
+              type: action === 'approve' ? 'visitor_approved' : 'visitor_rejected',
+              title: action === 'approve' ? 'Visitor Approved' : 'Visitor Rejected',
+              message: `${updated.visitorName} (Flat ${updated.flatNumber}) was ${action === 'approve' ? 'approved' : 'rejected'}.`,
+              visitorId: updated.id,
+              flatNumber: updated.flatNumber,
+            })
+          : null;
         return sendJson(
           res,
           200,
@@ -421,6 +462,7 @@ export function createRequestHandler({
               ? 'Visitor request approved.'
               : 'Visitor request rejected.',
             visitor: updated,
+            notification,
           },
           corsOrigin,
         );
@@ -454,6 +496,16 @@ export function createRequestHandler({
         if (!updated) {
           return sendJson(res, 404, { error: 'Visitor not found' }, corsOrigin);
         }
+        const notification =
+          action === 'check-out' && notificationService
+            ? await notificationService.notify({
+                type: 'visitor_checkout',
+                title: 'Visitor Checked Out',
+                message: `${updated.visitorName} checked out from Flat ${updated.flatNumber} (${updated.visitDurationMinutes ?? 0}m).`,
+                visitorId: updated.id,
+                flatNumber: updated.flatNumber,
+              })
+            : null;
         return sendJson(
           res,
           200,
@@ -461,6 +513,7 @@ export function createRequestHandler({
             confirmed: true,
             message: action === 'check-in' ? 'Visitor checked in.' : 'Visitor checked out.',
             visitor: updated,
+            ...(notification ? { notification } : {}),
           },
           corsOrigin,
         );

@@ -137,6 +137,14 @@ export const visoraApi = {
   testConnection: testBackendConnection,
   getDashboardSummary: (options = {}) =>
     requestWithRetry('/api/dashboard/summary', { method: 'GET', ...options }),
+  listNotifications: (options = {}) =>
+    requestWithRetry('/api/notifications', { method: 'GET', ...options }),
+  markNotificationRead: (id, options = {}) =>
+    requestWithRetry(`/api/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH',
+      maxRetries: 1,
+      ...options,
+    }),
   listVisitors: (query = {}, options = {}) =>
     requestWithRetry('/api/visitors', { method: 'GET', query, ...options }),
   createVisitor: async (payload, options = {}) => {

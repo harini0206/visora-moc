@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../core/api_config.dart';
+import '../models/app_notification.dart';
 import '../models/visitor_entry.dart';
 
 class ApiException implements Exception {
@@ -221,6 +222,34 @@ class VisoraApiClient {
       throw const ApiException('Unable to verify QR pass.');
     }
     return VisitorEntry.fromJson(visitor);
+  }
+
+  Future<List<AppNotification>> fetchNotifications() async {
+    final response = await _sendWithRetry(
+      method: 'GET',
+      uri: ApiConfig.endpoint('/api/notifications'),
+      maxRetries: ApiConfig.maxGetRetries,
+    );
+    final data = _decodeSuccessMap(response);
+    final list = data['notifications'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(AppNotification.fromJson)
+        .toList();
+  }
+
+  Future<AppNotification> markNotificationRead(String id) async {
+    final response = await _sendWithRetry(
+      method: 'PATCH',
+      uri: ApiConfig.endpoint('/api/notifications/$id/read'),
+      maxRetries: 1,
+    );
+    final data = _decodeSuccessMap(response);
+    final notif = data['notification'];
+    if (data['confirmed'] != true || notif is! Map<String, dynamic>) {
+      throw const ApiException('Unable to mark notification as read.');
+    }
+    return AppNotification.fromJson(notif);
   }
 
   Future<VisitorEntry> checkInVisitor(String id) async {

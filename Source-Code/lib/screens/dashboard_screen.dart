@@ -6,6 +6,7 @@ import '../widgets/approval_dialog.dart';
 import '../widgets/visitor_card.dart';
 import 'create_account_screen.dart';
 import 'login_screen.dart';
+import 'notifications_screen.dart';
 import 'qr_scanner_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
@@ -49,6 +50,21 @@ class DashboardScreen extends StatelessWidget {
                     style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
                   ),
                 ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Notifications (${provider.unreadNotificationCount})',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => NotificationsScreen(provider: provider),
+                  ),
+                );
+              },
+              icon: Badge(
+                isLabelVisible: provider.unreadNotificationCount > 0,
+                label: Text('${provider.unreadNotificationCount}'),
+                child: const Icon(Icons.notifications_outlined),
               ),
             ),
             IconButton(

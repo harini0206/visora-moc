@@ -5,6 +5,7 @@ import { MongoConnectionManager } from './db/mongoClient.js';
 import { EmailService } from './services/emailService.js';
 import { MongoUserStore } from './services/mongoUserStore.js';
 import { MongoVisitorStore } from './services/mongoVisitorStore.js';
+import { NotificationService } from './services/notificationService.js';
 import { createRequestHandler } from './app.js';
 import { findAvailablePort } from './utils/port.js';
 
@@ -26,6 +27,8 @@ export async function startServer(overrides = {}) {
   const userStore = new MongoUserStore(dbManager);
   const emailService =
     overrides.emailService || new EmailService({ mode: config.email.mode });
+  const notificationService =
+    overrides.notificationService || new NotificationService(dbManager);
 
   let activePort = await findAvailablePort(config.port, config.host, {
     strict: config.strictPort,
@@ -37,6 +40,7 @@ export async function startServer(overrides = {}) {
     store,
     userStore,
     emailService,
+    notificationService,
     getPort: () => activePort,
   });
 
