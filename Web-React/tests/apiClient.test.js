@@ -128,3 +128,36 @@ test('registerAccount returns success on 201 and readable conflict on 409', asyn
     (err) => err.statusCode === 409 && err.message.includes('already exists'),
   );
 });
+
+test('loginAccount returns JWT on 200 and readable message on 401', async () => {
+  const ok = await visoraApi.loginAccount(
+    { email: 'harini@example.com', password: 'Password123' },
+    {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            confirmed: true,
+            token: 'jwt.token.value',
+            user: { id: 'u1', name: 'Harini', email: 'harini@example.com' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    },
+  );
+  assert.equal(ok.token, 'jwt.token.value');
+
+  await assert.rejects(
+    () =>
+      visoraApi.loginAccount(
+        { email: 'harini@example.com', password: 'WrongPassword' },
+        {
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({ error: 'Invalid email or password. Please check your credentials and try again.' }),
+              { status: 401, headers: { 'Content-Type': 'application/json' } },
+            ),
+        },
+      ),
+    (err) => err.statusCode === 401 && err.message.includes('Invalid email or password'),
+  );
+});

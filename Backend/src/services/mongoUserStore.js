@@ -41,6 +41,14 @@ function hashPassword(password) {
   return { salt, hash };
 }
 
+function verifyPassword(password, salt, expectedHashHex) {
+  if (!salt || !expectedHashHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHashHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
 export class MongoUserStore {
   constructor(dbManager) {
     this.dbManager = dbManager;
@@ -113,5 +121,40 @@ export class MongoUserStore {
       phone: userDoc.phone,
       createdAt: userDoc.createdAt,
     };
+  }
+
+  async authenticateUser(payload) {
+    const email = typeof payload?.email === 'string' ? payload.email.trim().toLowerCase() : '';
+    const password = typeof payload?.password === 'string' ? payload.password : '';
+
+    if (!EMAIL_REGEX.test(email) || !password) {
+      const err = new Error('Please enter a valid email ID and password.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const col = this.#collection();
+    const userDoc = await col.findOne({ email }, { projection: { _id: 0 } });
+    if (!userDoc || !verifyPassword(password, userDoc.passwordSalt, userDoc.passwordHash)) {
+      const err = new Error('Invalid email or password. Please check your credentials and try again.');
+      err.statusCode = 401;
+      throw err;
+    }
+
+    return {
+      id: userDoc.id,
+      name: userDoc.name,
+      email: userDoc.email,
+      phone: userDoc.phone,
+      createdAt: userDoc.createdAt,
+    };
+  }
+
+  async findById(id) {
+    const userDoc = await this.#collection().findOne(
+      { id },
+      { projection: { _id: 0, passwordHash: 0, passwordSalt: 0 } },
+    );
+    return userDoc || null;
   }
 }

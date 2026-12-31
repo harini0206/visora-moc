@@ -10,6 +10,7 @@ import 'package:rainwater_calculator/app.dart';
 import 'package:rainwater_calculator/core/api_config.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
 import 'package:rainwater_calculator/screens/create_account_screen.dart';
+import 'package:rainwater_calculator/screens/login_screen.dart';
 import 'package:rainwater_calculator/services/api_client.dart';
 
 void main() {
@@ -143,6 +144,49 @@ void main() {
         password: 'Password123',
       ),
       throwsA(isA<ApiException>()),
+    );
+  });
+
+  testWidgets('LoginScreen signs in registered user and shows clear error on wrong credentials',
+      (tester) async {
+    var rejectCreds = false;
+    final mockClient = MockClient((request) async {
+      if (rejectCreds) {
+        return http.Response(
+          jsonEncode({
+            'error': 'Invalid email or password. Please check your credentials and try again.'
+          }),
+          401,
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'confirmed': true,
+          'token': 'jwt.token.value',
+          'user': {'id': 'u1', 'name': 'Harini S', 'email': 'harini@example.com'},
+        }),
+        200,
+      );
+    });
+
+    final api = VisoraApiClient(httpClient: mockClient);
+    await tester.pumpWidget(MaterialApp(home: LoginScreen(apiClient: api)));
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Email ID'), 'harini@example.com');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Password'), 'Password123');
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Welcome back, Harini S!'), findsOneWidget);
+
+    rejectCreds = true;
+    await tester.enterText(find.widgetWithText(TextFormField, 'Password'), 'WrongPass1');
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Invalid email or password. Please check your credentials and try again.'),
+      findsOneWidget,
     );
   });
 }

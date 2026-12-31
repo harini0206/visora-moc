@@ -1,4 +1,5 @@
 import { readJsonBody, sendJson } from './utils/http.js';
+import { signJwt, verifyJwt } from './utils/jwt.js';
 
 export function createRequestHandler({
   config,
@@ -97,6 +98,50 @@ export function createRequestHandler({
           },
           corsOrigin,
         );
+      }
+
+      // Login with email & password -> JWT
+      if (req.method === 'POST' && pathname === '/api/auth/login') {
+        const body = await readJsonBody(req);
+        const user = await userStore.authenticateUser(body);
+        const token = signJwt(
+          { sub: user.id, email: user.email, name: user.name },
+          config.jwt.secret,
+          config.jwt.expiresInSeconds,
+        );
+        return sendJson(
+          res,
+          200,
+          {
+            confirmed: true,
+            message: 'Signed in successfully.',
+            token,
+            user,
+          },
+          corsOrigin,
+        );
+      }
+
+      // Current authenticated user via Bearer JWT
+      if (req.method === 'GET' && pathname === '/api/auth/me') {
+        const authHeader = req.headers.authorization || '';
+        const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        let claims;
+        try {
+          claims = verifyJwt(token, config.jwt.secret);
+        } catch {
+          return sendJson(
+            res,
+            401,
+            { error: 'Authentication required. Please sign in again.' },
+            corsOrigin,
+          );
+        }
+        const user = await userStore.findById(claims.sub);
+        if (!user) {
+          return sendJson(res, 404, { error: 'User account not found.' }, corsOrigin);
+        }
+        return sendJson(res, 200, { user }, corsOrigin);
       }
 
       // List visitors

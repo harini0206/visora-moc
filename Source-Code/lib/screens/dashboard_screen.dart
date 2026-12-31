@@ -4,6 +4,7 @@ import '../providers/visitor_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/visitor_card.dart';
 import 'create_account_screen.dart';
+import 'login_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({
@@ -159,6 +160,22 @@ class DashboardScreen extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.account_circle_outlined),
                     label: const Text('Create Account'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const LoginScreen(),
+                        ),
+                      );
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white54),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                    icon: const Icon(Icons.login),
+                    label: const Text('Sign In'),
                   ),
                 ],
               ),

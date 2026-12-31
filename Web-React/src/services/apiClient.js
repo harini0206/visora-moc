@@ -25,6 +25,7 @@ async function parseErrorMessage(response) {
     // Fallback to status map
   }
   if (response.status === 400) return 'Invalid request data. Please check your inputs.';
+  if (response.status === 401) return 'Invalid email or password. Please check your credentials.';
   if (response.status === 404) return 'Requested visitor record or route was not found.';
   if (response.status === 503) return 'Backend database is disconnected (503).';
   return `Server returned an unexpected error (${response.status}).`;
@@ -163,4 +164,30 @@ export const visoraApi = {
     }
     return data;
   },
+  loginAccount: async (payload, options = {}) => {
+    const data = await requestWithRetry('/api/auth/login', {
+      method: 'POST',
+      body: payload,
+      maxRetries: 0,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.token || !data?.user?.id) {
+      throw new ApiError('Authentication failed. Missing valid session token.');
+    }
+    return data;
+  },
+  getCurrentUser: (token, options = {}) =>
+    requestWithRetry('/api/auth/me', {
+      method: 'GET',
+      maxRetries: 1,
+      fetchImpl: (url, init) =>
+        (options.fetchImpl || globalThis.fetch)(url, {
+          ...init,
+          headers: {
+            ...(init?.headers || {}),
+            Authorization: `Bearer ${token}`,
+          },
+        }),
+      ...options,
+    }),
 };

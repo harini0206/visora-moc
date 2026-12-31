@@ -368,6 +368,49 @@ test('create account validates fields, hashes password in MongoDB, and prevents 
       }),
     });
     assert.equal(dupPhoneRes.status, 409);
+
+    // 5. Login with registered credentials -> 200 + JWT token
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'Harini@Example.com',
+        password: 'Password123',
+      }),
+    });
+    assert.equal(loginRes.status, 200);
+    const loginJson = await loginRes.json();
+    assert.equal(loginJson.confirmed, true);
+    assert.ok(loginJson.token);
+    assert.equal(loginJson.user.email, 'harini@example.com');
+    assert.equal(loginJson.user.passwordHash, undefined);
+
+    // 6. Verify JWT with GET /api/auth/me
+    const meRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${loginJson.token}` },
+    });
+    assert.equal(meRes.status, 200);
+    const meJson = await meRes.json();
+    assert.equal(meJson.user.email, 'harini@example.com');
+
+    // 7. Wrong password -> 401 with understandable message
+    const wrongPwdRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'harini@example.com',
+        password: 'WrongPassword1',
+      }),
+    });
+    assert.equal(wrongPwdRes.status, 401);
+    const wrongPwdJson = await wrongPwdRes.json();
+    assert.match(wrongPwdJson.error, /Invalid email or password/i);
+
+    // 8. Tampered JWT -> 401
+    const badTokenRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: 'Bearer invalid.jwt.token' },
+    });
+    assert.equal(badTokenRes.status, 401);
   } finally {
     await closeAll();
   }

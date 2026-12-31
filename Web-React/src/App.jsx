@@ -22,6 +22,12 @@ export default function App() {
   const [acctStatus, setAcctStatus] = useState(null);
   const [acctSubmitting, setAcctSubmitting] = useState(false);
 
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginStatus, setLoginStatus] = useState(null);
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [authSession, setAuthSession] = useState(null);
+
   async function refreshVisitors() {
     setLoading(true);
     setError('');
@@ -106,6 +112,25 @@ export default function App() {
     }
   }
 
+  async function handleLogin(e) {
+    e.preventDefault();
+    setLoginStatus(null);
+    setLoginSubmitting(true);
+    try {
+      const res = await visoraApi.loginAccount({
+        email: loginEmail.trim(),
+        password: loginPassword,
+      });
+      setAuthSession({ token: res.token, user: res.user });
+      setLoginStatus({ ok: true, message: `Welcome back, ${res.user.name}!` });
+      setLoginPassword('');
+    } catch (err) {
+      setLoginStatus({ ok: false, message: err.message });
+    } finally {
+      setLoginSubmitting(false);
+    }
+  }
+
   useEffect(() => {
     handleTestConnection();
   }, []);
@@ -181,6 +206,52 @@ export default function App() {
         {acctStatus && (
           <p className={acctStatus.ok ? 'status-ok' : 'status-err'} style={{ marginBottom: 0 }}>
             {acctStatus.message}
+          </p>
+        )}
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Sign In (JWT Auth)</h3>
+        {authSession ? (
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="status-ok">
+              Signed in as {authSession.user.name} ({authSession.user.email})
+            </span>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                setAuthSession(null);
+                setLoginStatus(null);
+              }}
+            >
+              Sign Out
+            </button>
+          </div>
+        ) : (
+          <form className="row" onSubmit={handleLogin}>
+            <input
+              type="email"
+              placeholder="Email ID"
+              value={loginEmail}
+              onChange={(e) => setLoginEmail(e.target.value)}
+              required
+            />
+            <input
+              type="password"
+              placeholder="Password"
+              value={loginPassword}
+              onChange={(e) => setLoginPassword(e.target.value)}
+              required
+            />
+            <button type="submit" disabled={loginSubmitting}>
+              {loginSubmitting ? 'Signing In...' : 'Sign In'}
+            </button>
+          </form>
+        )}
+        {loginStatus && !authSession && (
+          <p className={loginStatus.ok ? 'status-ok' : 'status-err'} style={{ marginBottom: 0 }}>
+            {loginStatus.message}
           </p>
         )}
       </div>

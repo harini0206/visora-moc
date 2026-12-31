@@ -180,6 +180,31 @@ class VisoraApiClient {
     return data;
   }
 
+  Future<Map<String, dynamic>> login({
+    required String email,
+    required String password,
+  }) async {
+    final response = await _sendWithRetry(
+      method: 'POST',
+      uri: ApiConfig.endpoint('/api/auth/login'),
+      body: {
+        'email': email.trim(),
+        'password': password,
+      },
+      maxRetries: 0,
+    );
+    final data = _decodeSuccessMap(response);
+    final token = data['token'];
+    final user = data['user'];
+    if (data['confirmed'] != true ||
+        token is! String ||
+        token.isEmpty ||
+        user is! Map<String, dynamic>) {
+      throw const ApiException('Authentication failed. Missing valid session token.');
+    }
+    return data;
+  }
+
   Future<http.Response> _sendWithRetry({
     required String method,
     required Uri uri,
@@ -277,6 +302,7 @@ class VisoraApiClient {
     }
     return switch (response.statusCode) {
       400 => 'Invalid request data. Please check your inputs.',
+      401 => 'Invalid email or password. Please check your credentials.',
       404 => 'Requested visitor record or endpoint was not found.',
       503 => 'Backend database is currently disconnected (503).',
       _ => 'Server error (${response.statusCode}). Please try again.',
