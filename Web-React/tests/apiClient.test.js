@@ -281,3 +281,29 @@ test('approveVisitor and rejectVisitor persist status and optional remarks', asy
   assert.equal(rejected.visitor.status, 'rejected');
   assert.equal(rejected.visitor.approvalRemarks, 'Wrong flat');
 });
+
+test('checkInVisitor and checkOutVisitor require DB confirmation and handle 409 duplicate check-in', async () => {
+  const out = await visoraApi.checkOutVisitor('v1', {
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          confirmed: true,
+          visitor: { id: 'v1', status: 'checkedOut', visitDurationMinutes: 30 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+  assert.equal(out.visitor.visitDurationMinutes, 30);
+
+  await assert.rejects(
+    () =>
+      visoraApi.checkInVisitor('v1', {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ error: 'Visitor is already checked in. Duplicate check-in is not allowed.' }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } },
+          ),
+      }),
+    (err) => err.statusCode === 409 && err.message.includes('Duplicate check-in'),
+  );
+});

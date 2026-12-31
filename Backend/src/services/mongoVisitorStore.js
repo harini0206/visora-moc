@@ -112,6 +112,16 @@ export class MongoVisitorStore {
   async checkIn(id) {
     const existing = await this.findById(id);
     if (!existing) return null;
+    if (existing.status === 'checkedIn') {
+      const err = new Error('Visitor is already checked in. Duplicate check-in is not allowed.');
+      err.statusCode = 409;
+      throw err;
+    }
+    if (existing.status === 'checkedOut') {
+      const err = new Error('Visitor has already checked out. Create a new entry for a new visit.');
+      err.statusCode = 400;
+      throw err;
+    }
     if (existing.status === 'rejected') {
       const err = new Error('Rejected visitor requests cannot be checked in.');
       err.statusCode = 400;
@@ -127,6 +137,13 @@ export class MongoVisitorStore {
   }
 
   async approve(id, { remarks = '', decidedBy = '' } = {}) {
+    const existing = await this.findById(id);
+    if (!existing) return null;
+    if (existing.status !== 'expected') {
+      const err = new Error(`Cannot approve visitor in "${existing.status}" status.`);
+      err.statusCode = 400;
+      throw err;
+    }
     const nowIso = new Date().toISOString();
     const result = await this.#collection().findOneAndUpdate(
       { id },
@@ -144,6 +161,13 @@ export class MongoVisitorStore {
   }
 
   async reject(id, { remarks = '', decidedBy = '' } = {}) {
+    const existing = await this.findById(id);
+    if (!existing) return null;
+    if (existing.status !== 'expected') {
+      const err = new Error(`Cannot reject visitor in "${existing.status}" status.`);
+      err.statusCode = 400;
+      throw err;
+    }
     const nowIso = new Date().toISOString();
     const result = await this.#collection().findOneAndUpdate(
       { id },
@@ -161,10 +185,35 @@ export class MongoVisitorStore {
   }
 
   async checkOut(id) {
+    const existing = await this.findById(id);
+    if (!existing) return null;
+    if (existing.status === 'checkedOut') {
+      const err = new Error('Visitor has already checked out.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (existing.status !== 'checkedIn' || !existing.checkInTime) {
+      const err = new Error('Cannot check out a visitor who has not checked in yet.');
+      err.statusCode = 400;
+      throw err;
+    }
     const nowIso = new Date().toISOString();
+    const checkInMs = Date.parse(existing.checkInTime);
+    const checkOutMs = Date.parse(nowIso);
+    const durationMs = Number.isNaN(checkInMs) ? 0 : Math.max(0, checkOutMs - checkInMs);
+    const visitDurationSeconds = Math.round(durationMs / 1000);
+    const visitDurationMinutes = Math.max(0, Math.round(durationMs / 60000));
+
     const result = await this.#collection().findOneAndUpdate(
       { id },
-      { $set: { status: 'checkedOut', checkOutTime: nowIso } },
+      {
+        $set: {
+          status: 'checkedOut',
+          checkOutTime: nowIso,
+          visitDurationSeconds,
+          visitDurationMinutes,
+        },
+      },
       { returnDocument: 'after', projection: { _id: 0 } },
     );
     return result || null;

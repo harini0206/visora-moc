@@ -476,6 +476,9 @@ export default function App() {
               <strong>{v.visitorName}</strong> — Flat {v.flatNumber} ({v.passCode}) •{' '}
               <span>{v.status}</span>
               {v.approvalRemarks ? ` • Remarks: ${v.approvalRemarks}` : ''}
+              {v.status === 'checkedOut' && v.visitDurationMinutes !== undefined
+                ? ` • Duration: ${v.visitDurationMinutes}m`
+                : ''}
             </div>
             <div className="row">
               {v.status === 'expected' &&

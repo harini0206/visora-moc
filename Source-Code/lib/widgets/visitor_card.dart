@@ -93,6 +93,8 @@ class VisitorCard extends StatelessWidget {
                   _InfoChip(icon: Icons.directions_car_outlined, label: entry.vehicleNumber),
                 if (entry.approvalRemarks.isNotEmpty)
                   _InfoChip(icon: Icons.comment_outlined, label: entry.approvalRemarks),
+                if (entry.status == VisitorStatus.checkedOut && entry.formattedDuration != null)
+                  _InfoChip(icon: Icons.timer_outlined, label: 'Duration ${entry.formattedDuration}'),
                 _InfoChip(icon: Icons.schedule, label: _timeSummary(entry)),
               ],
             ),

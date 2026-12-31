@@ -326,4 +326,46 @@ void main() {
     expect(find.text('Approved'), findsAtLeastNWidgets(1));
     expect(find.text('Allow at main gate'), findsOneWidget);
   });
+
+  test('Check-in and check-out prevent invalid transitions and compute visit duration', () async {
+    final provider = VisitorProvider();
+    await provider.init();
+
+    final entry = await provider.addVisitor(
+      visitorName: 'Duration Guest',
+      phone: '9876543210',
+      flatNumber: 'D-101',
+      residentName: 'Harini S',
+      purpose: VisitorPurpose.guest,
+      checkInNow: false,
+    );
+
+    // Cannot check out before check-in
+    await expectLater(
+      () => provider.checkOutVisitor(entry.id),
+      throwsA(isA<ApiException>()),
+    );
+
+    // Check in
+    await provider.checkInVisitor(entry.id);
+    // Duplicate check-in prevented
+    await expectLater(
+      () => provider.checkInVisitor(entry.id),
+      throwsA(isA<ApiException>()),
+    );
+
+    // Check out calculates duration
+    await provider.checkOutVisitor(entry.id);
+    final finished = provider.allVisitors.firstWhere((v) => v.id == entry.id);
+    expect(finished.status, VisitorStatus.checkedOut);
+    expect(finished.checkOutTime, isNotNull);
+    expect(finished.visitDurationSeconds, isNotNull);
+    expect(finished.formattedDuration, isNotNull);
+
+    // Duplicate check-out prevented
+    await expectLater(
+      () => provider.checkOutVisitor(entry.id),
+      throwsA(isA<ApiException>()),
+    );
+  });
 }

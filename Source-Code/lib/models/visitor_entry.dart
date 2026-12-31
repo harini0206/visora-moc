@@ -51,6 +51,8 @@ class VisitorEntry {
     this.decidedAt,
     this.checkInTime,
     this.checkOutTime,
+    this.visitDurationSeconds,
+    this.visitDurationMinutes,
   });
 
   final String id;
@@ -69,6 +71,23 @@ class VisitorEntry {
   final DateTime? decidedAt;
   final DateTime? checkInTime;
   final DateTime? checkOutTime;
+  final int? visitDurationSeconds;
+  final int? visitDurationMinutes;
+
+  String? get formattedDuration {
+    int? seconds = visitDurationSeconds;
+    if (seconds == null && checkInTime != null && checkOutTime != null) {
+      final diff = checkOutTime!.difference(checkInTime!).inSeconds;
+      seconds = diff < 0 ? 0 : diff;
+    }
+    if (seconds == null) return null;
+    if (seconds < 60) return '${seconds}s';
+    final totalMinutes = (seconds / 60).round();
+    final hours = totalMinutes ~/ 60;
+    final mins = totalMinutes % 60;
+    if (hours == 0) return '${mins}m';
+    return mins == 0 ? '${hours}h' : '${hours}h ${mins}m';
+  }
 
   VisitorEntry copyWith({
     VisitorStatus? status,
@@ -76,6 +95,8 @@ class VisitorEntry {
     DateTime? decidedAt,
     DateTime? checkInTime,
     DateTime? checkOutTime,
+    int? visitDurationSeconds,
+    int? visitDurationMinutes,
   }) {
     return VisitorEntry(
       id: id,
@@ -94,6 +115,8 @@ class VisitorEntry {
       decidedAt: decidedAt ?? this.decidedAt,
       checkInTime: checkInTime ?? this.checkInTime,
       checkOutTime: checkOutTime ?? this.checkOutTime,
+      visitDurationSeconds: visitDurationSeconds ?? this.visitDurationSeconds,
+      visitDurationMinutes: visitDurationMinutes ?? this.visitDurationMinutes,
     );
   }
 
@@ -115,6 +138,8 @@ class VisitorEntry {
       'decidedAt': decidedAt?.toIso8601String(),
       'checkInTime': checkInTime?.toIso8601String(),
       'checkOutTime': checkOutTime?.toIso8601String(),
+      'visitDurationSeconds': visitDurationSeconds,
+      'visitDurationMinutes': visitDurationMinutes,
     };
   }
 
@@ -144,6 +169,8 @@ class VisitorEntry {
       checkOutTime: json['checkOutTime'] != null
           ? DateTime.tryParse(json['checkOutTime'] as String)
           : null,
+      visitDurationSeconds: (json['visitDurationSeconds'] as num?)?.toInt(),
+      visitDurationMinutes: (json['visitDurationMinutes'] as num?)?.toInt(),
     );
   }
 }

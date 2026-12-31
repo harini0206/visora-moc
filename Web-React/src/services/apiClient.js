@@ -175,18 +175,28 @@ export const visoraApi = {
     }
     return data;
   },
-  checkInVisitor: (id, options = {}) =>
-    requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/check-in`, {
+  checkInVisitor: async (id, options = {}) => {
+    const data = await requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/check-in`, {
       method: 'PATCH',
       maxRetries: 1,
       ...options,
-    }),
-  checkOutVisitor: (id, options = {}) =>
-    requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/check-out`, {
+    });
+    if (data?.confirmed !== true || !data?.visitor?.id) {
+      throw new ApiError('Database did not confirm visitor check-in.');
+    }
+    return data;
+  },
+  checkOutVisitor: async (id, options = {}) => {
+    const data = await requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/check-out`, {
       method: 'PATCH',
       maxRetries: 1,
       ...options,
-    }),
+    });
+    if (data?.confirmed !== true || !data?.visitor?.id) {
+      throw new ApiError('Database did not confirm visitor check-out.');
+    }
+    return data;
+  },
   deleteVisitor: (id, options = {}) =>
     requestWithRetry(`/api/visitors/${encodeURIComponent(id)}`, {
       method: 'DELETE',

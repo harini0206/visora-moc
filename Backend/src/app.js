@@ -414,7 +414,16 @@ export function createRequestHandler({
         if (!updated) {
           return sendJson(res, 404, { error: 'Visitor not found' }, corsOrigin);
         }
-        return sendJson(res, 200, { visitor: updated }, corsOrigin);
+        return sendJson(
+          res,
+          200,
+          {
+            confirmed: true,
+            message: action === 'check-in' ? 'Visitor checked in.' : 'Visitor checked out.',
+            visitor: updated,
+          },
+          corsOrigin,
+        );
       }
 
       return sendJson(

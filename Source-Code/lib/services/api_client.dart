@@ -208,7 +208,11 @@ class VisoraApiClient {
       maxRetries: 1,
     );
     final data = _decodeSuccessMap(response);
-    return VisitorEntry.fromJson(data['visitor'] as Map<String, dynamic>);
+    final visitor = data['visitor'];
+    if (data['confirmed'] != true || visitor is! Map<String, dynamic>) {
+      throw const ApiException('Database did not confirm visitor check-in.');
+    }
+    return VisitorEntry.fromJson(visitor);
   }
 
   Future<VisitorEntry> checkOutVisitor(String id) async {
@@ -218,7 +222,11 @@ class VisoraApiClient {
       maxRetries: 1,
     );
     final data = _decodeSuccessMap(response);
-    return VisitorEntry.fromJson(data['visitor'] as Map<String, dynamic>);
+    final visitor = data['visitor'];
+    if (data['confirmed'] != true || visitor is! Map<String, dynamic>) {
+      throw const ApiException('Database did not confirm visitor check-out.');
+    }
+    return VisitorEntry.fromJson(visitor);
   }
 
   Future<void> deleteVisitor(String id) async {

@@ -937,3 +937,106 @@ test('residents can approve or reject visitor requests with optional remarks and
     await closeAll();
   }
 });
+
+test('prevents duplicate check-ins, invalid check-outs, and calculates visit duration automatically', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Guard',
+        email: 'guard3@visora.app',
+        phone: '9666666666',
+        password: 'Password123',
+        role: 'security_guard',
+      }),
+    });
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'guard3@visora.app', password: 'Password123' }),
+    });
+    const { token } = await loginRes.json();
+    const authHeader = { Authorization: `Bearer ${token}` };
+
+    const createRes = await fetch(`${baseUrl}/api/visitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visitorName: 'Timed Guest',
+        phone: '9876543210',
+        flatNumber: 'C-301',
+        residentName: 'Res Three',
+        purpose: 'guest',
+        checkInNow: false,
+      }),
+    });
+    const { visitor } = await createRes.json();
+
+    // 1. Cannot check out before check-in (400)
+    const earlyOutRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-out`, {
+      method: 'PATCH',
+      headers: authHeader,
+    });
+    assert.equal(earlyOutRes.status, 400);
+
+    // 2. Check in (200)
+    const inRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-in`, {
+      method: 'PATCH',
+      headers: authHeader,
+    });
+    assert.equal(inRes.status, 200);
+    assert.equal((await inRes.json()).confirmed, true);
+
+    // 3. Duplicate check-in prevented (409)
+    const dupInRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-in`, {
+      method: 'PATCH',
+      headers: authHeader,
+    });
+    assert.equal(dupInRes.status, 409);
+
+    // Backdate checkInTime by 45 minutes to verify duration calculation
+    mock.collections.visitors[0].checkInTime = new Date(Date.now() - 45 * 60 * 1000).toISOString();
+
+    // 4. Check out calculates duration automatically
+    const outRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-out`, {
+      method: 'PATCH',
+      headers: authHeader,
+    });
+    assert.equal(outRes.status, 200);
+    const outJson = await outRes.json();
+    assert.equal(outJson.confirmed, true);
+    assert.equal(outJson.visitor.status, 'checkedOut');
+    assert.equal(outJson.visitor.visitDurationMinutes, 45);
+    assert.ok(outJson.visitor.checkOutTime);
+
+    // 5. Duplicate check-out prevented (400)
+    const dupOutRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-out`, {
+      method: 'PATCH',
+      headers: authHeader,
+    });
+    assert.equal(dupOutRes.status, 400);
+  } finally {
+    await closeAll();
+  }
+});

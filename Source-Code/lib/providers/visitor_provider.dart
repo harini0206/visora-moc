@@ -305,7 +305,18 @@ class VisitorProvider extends ChangeNotifier {
 
     final index = _visitors.indexWhere((v) => v.id == id);
     if (index == -1) return;
-    _visitors[index] = _visitors[index].copyWith(
+    final current = _visitors[index];
+    if (current.status == VisitorStatus.checkedIn) {
+      throw const ApiException('Visitor is already checked in. Duplicate check-in is not allowed.');
+    }
+    if (current.status == VisitorStatus.checkedOut) {
+      throw const ApiException('Visitor has already checked out.');
+    }
+    if (current.status == VisitorStatus.rejected) {
+      throw const ApiException('Rejected visitor requests cannot be checked in.');
+    }
+
+    _visitors[index] = current.copyWith(
       status: VisitorStatus.checkedIn,
       checkInTime: DateTime.now(),
     );
@@ -332,9 +343,24 @@ class VisitorProvider extends ChangeNotifier {
 
     final index = _visitors.indexWhere((v) => v.id == id);
     if (index == -1) return;
-    _visitors[index] = _visitors[index].copyWith(
+    final current = _visitors[index];
+    if (current.status == VisitorStatus.checkedOut) {
+      throw const ApiException('Visitor has already checked out.');
+    }
+    if (current.status != VisitorStatus.checkedIn || current.checkInTime == null) {
+      throw const ApiException('Cannot check out a visitor who has not checked in yet.');
+    }
+
+    final now = DateTime.now();
+    final diffSec = now.difference(current.checkInTime!).inSeconds;
+    final safeSeconds = diffSec < 0 ? 0 : diffSec;
+    final safeMinutes = (safeSeconds / 60).round();
+
+    _visitors[index] = current.copyWith(
       status: VisitorStatus.checkedOut,
-      checkOutTime: DateTime.now(),
+      checkOutTime: now,
+      visitDurationSeconds: safeSeconds,
+      visitDurationMinutes: safeMinutes,
     );
     notifyListeners();
     await _storage.saveVisitors(_visitors);
