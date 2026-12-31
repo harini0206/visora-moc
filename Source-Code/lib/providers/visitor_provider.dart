@@ -230,6 +230,62 @@ class VisitorProvider extends ChangeNotifier {
     return entry;
   }
 
+  Future<void> approveVisitor(String id, {String remarks = ''}) async {
+    _lastError = null;
+    if (useRemoteBackend) {
+      try {
+        final updated = await _apiClient.approveVisitor(id, remarks: remarks);
+        final index = _visitors.indexWhere((v) => v.id == id);
+        if (index != -1) _visitors[index] = updated;
+        await _storage.saveVisitors(_visitors);
+        await refreshDashboard();
+        return;
+      } on ApiException catch (e) {
+        _lastError = e.message;
+        notifyListeners();
+        rethrow;
+      }
+    }
+
+    final index = _visitors.indexWhere((v) => v.id == id);
+    if (index == -1) return;
+    _visitors[index] = _visitors[index].copyWith(
+      status: VisitorStatus.approved,
+      approvalRemarks: remarks.trim(),
+      decidedAt: DateTime.now(),
+    );
+    notifyListeners();
+    await _storage.saveVisitors(_visitors);
+  }
+
+  Future<void> rejectVisitor(String id, {String remarks = ''}) async {
+    _lastError = null;
+    if (useRemoteBackend) {
+      try {
+        final updated = await _apiClient.rejectVisitor(id, remarks: remarks);
+        final index = _visitors.indexWhere((v) => v.id == id);
+        if (index != -1) _visitors[index] = updated;
+        await _storage.saveVisitors(_visitors);
+        await refreshDashboard();
+        return;
+      } on ApiException catch (e) {
+        _lastError = e.message;
+        notifyListeners();
+        rethrow;
+      }
+    }
+
+    final index = _visitors.indexWhere((v) => v.id == id);
+    if (index == -1) return;
+    _visitors[index] = _visitors[index].copyWith(
+      status: VisitorStatus.rejected,
+      approvalRemarks: remarks.trim(),
+      decidedAt: DateTime.now(),
+    );
+    notifyListeners();
+    await _storage.saveVisitors(_visitors);
+  }
+
   Future<void> checkInVisitor(String id) async {
     _lastError = null;
     if (useRemoteBackend) {

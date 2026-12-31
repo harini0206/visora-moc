@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 const VALID_PURPOSES = new Set(['guest', 'delivery', 'service', 'cab']);
-const VALID_STATUSES = new Set(['expected', 'checkedIn', 'checkedOut']);
+const VALID_STATUSES = new Set(['expected', 'approved', 'rejected', 'checkedIn', 'checkedOut']);
 
 export class MongoVisitorStore {
   constructor(dbManager) {
@@ -110,10 +110,51 @@ export class MongoVisitorStore {
   }
 
   async checkIn(id) {
+    const existing = await this.findById(id);
+    if (!existing) return null;
+    if (existing.status === 'rejected') {
+      const err = new Error('Rejected visitor requests cannot be checked in.');
+      err.statusCode = 400;
+      throw err;
+    }
     const nowIso = new Date().toISOString();
     const result = await this.#collection().findOneAndUpdate(
       { id },
       { $set: { status: 'checkedIn', checkInTime: nowIso } },
+      { returnDocument: 'after', projection: { _id: 0 } },
+    );
+    return result || null;
+  }
+
+  async approve(id, { remarks = '', decidedBy = '' } = {}) {
+    const nowIso = new Date().toISOString();
+    const result = await this.#collection().findOneAndUpdate(
+      { id },
+      {
+        $set: {
+          status: 'approved',
+          approvalRemarks: typeof remarks === 'string' ? remarks.trim() : '',
+          decidedBy,
+          decidedAt: nowIso,
+        },
+      },
+      { returnDocument: 'after', projection: { _id: 0 } },
+    );
+    return result || null;
+  }
+
+  async reject(id, { remarks = '', decidedBy = '' } = {}) {
+    const nowIso = new Date().toISOString();
+    const result = await this.#collection().findOneAndUpdate(
+      { id },
+      {
+        $set: {
+          status: 'rejected',
+          approvalRemarks: typeof remarks === 'string' ? remarks.trim() : '',
+          decidedBy,
+          decidedAt: nowIso,
+        },
+      },
       { returnDocument: 'after', projection: { _id: 0 } },
     );
     return result || null;

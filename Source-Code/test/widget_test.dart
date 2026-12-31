@@ -300,4 +300,30 @@ void main() {
     expect(provider.totalCount, initialTotal + 1);
     expect(find.text('${initialTotal + 1}'), findsAtLeastNWidgets(1));
   });
+
+  testWidgets('Resident can approve or reject pending visitor with remarks and changes persist',
+      (tester) async {
+    final provider = VisitorProvider();
+    await provider.init();
+    provider.setPreviewRole(UserRole.resident);
+
+    final pending = provider.pendingApprovalVisitors.first;
+    await provider.approveVisitor(pending.id, remarks: 'Allow at main gate');
+
+    // Reload from SharedPreferences to verify permanent persistence
+    final reloaded = VisitorProvider();
+    await reloaded.init();
+    final updated = reloaded.allVisitors.firstWhere((v) => v.id == pending.id);
+    expect(updated.status, VisitorStatus.approved);
+    expect(updated.approvalRemarks, 'Allow at main gate');
+
+    await tester.pumpWidget(VisoraApp(provider: reloaded));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Log'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Approved'), findsAtLeastNWidgets(1));
+    expect(find.text('Allow at main gate'), findsOneWidget);
+  });
 }

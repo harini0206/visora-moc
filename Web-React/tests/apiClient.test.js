@@ -253,3 +253,31 @@ test('createVisitor requires DB confirmation and saves full entry fields', async
   assert.equal(res.confirmed, true);
   assert.equal(res.visitor.passCode, 'VIS-1234');
 });
+
+test('approveVisitor and rejectVisitor persist status and optional remarks', async () => {
+  const approved = await visoraApi.approveVisitor('v1', 'Allow in', {
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          confirmed: true,
+          visitor: { id: 'v1', status: 'approved', approvalRemarks: 'Allow in' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+  assert.equal(approved.visitor.status, 'approved');
+  assert.equal(approved.visitor.approvalRemarks, 'Allow in');
+
+  const rejected = await visoraApi.rejectVisitor('v2', 'Wrong flat', {
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          confirmed: true,
+          visitor: { id: 'v2', status: 'rejected', approvalRemarks: 'Wrong flat' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+  assert.equal(rejected.visitor.status, 'rejected');
+  assert.equal(rejected.visitor.approvalRemarks, 'Wrong flat');
+});

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../providers/visitor_provider.dart';
 import '../theme/app_theme.dart';
+import '../widgets/approval_dialog.dart';
 import '../widgets/visitor_card.dart';
 import 'create_account_screen.dart';
 import 'login_screen.dart';
@@ -273,6 +274,30 @@ class DashboardScreen extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 12),
               child: VisitorCard(
                 entry: entry,
+                onApprove: provider.activeRole.canApproveOrReject
+                    ? () async {
+                        final remarks = await showApprovalRemarksDialog(
+                          context,
+                          visitorName: entry.visitorName,
+                          approve: true,
+                        );
+                        if (remarks != null) {
+                          await provider.approveVisitor(entry.id, remarks: remarks);
+                        }
+                      }
+                    : null,
+                onReject: provider.activeRole.canApproveOrReject
+                    ? () async {
+                        final remarks = await showApprovalRemarksDialog(
+                          context,
+                          visitorName: entry.visitorName,
+                          approve: false,
+                        );
+                        if (remarks != null) {
+                          await provider.rejectVisitor(entry.id, remarks: remarks);
+                        }
+                      }
+                    : null,
                 onCheckIn: provider.activeRole.canCheckInOut
                     ? () => provider.checkInVisitor(entry.id)
                     : null,

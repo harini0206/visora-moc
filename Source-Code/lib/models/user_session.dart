@@ -9,6 +9,7 @@ enum UserRole {
   final String label;
 
   bool get canCheckInOut => this == UserRole.securityGuard || this == UserRole.admin;
+  bool get canApproveOrReject => this == UserRole.resident || this == UserRole.admin;
   bool get canDeleteVisitors => this == UserRole.admin;
   bool get canAccessAdminPanel => this == UserRole.admin;
 

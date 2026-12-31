@@ -171,6 +171,36 @@ class VisoraApiClient {
     return VisitorEntry.fromJson(visitor);
   }
 
+  Future<VisitorEntry> approveVisitor(String id, {String remarks = ''}) async {
+    final response = await _sendWithRetry(
+      method: 'PATCH',
+      uri: ApiConfig.endpoint('/api/visitors/$id/approve'),
+      body: {'remarks': remarks.trim()},
+      maxRetries: 1,
+    );
+    final data = _decodeSuccessMap(response);
+    final visitor = data['visitor'];
+    if (data['confirmed'] != true || visitor is! Map<String, dynamic>) {
+      throw const ApiException('Database did not confirm visitor approval.');
+    }
+    return VisitorEntry.fromJson(visitor);
+  }
+
+  Future<VisitorEntry> rejectVisitor(String id, {String remarks = ''}) async {
+    final response = await _sendWithRetry(
+      method: 'PATCH',
+      uri: ApiConfig.endpoint('/api/visitors/$id/reject'),
+      body: {'remarks': remarks.trim()},
+      maxRetries: 1,
+    );
+    final data = _decodeSuccessMap(response);
+    final visitor = data['visitor'];
+    if (data['confirmed'] != true || visitor is! Map<String, dynamic>) {
+      throw const ApiException('Database did not confirm visitor rejection.');
+    }
+    return VisitorEntry.fromJson(visitor);
+  }
+
   Future<VisitorEntry> checkInVisitor(String id) async {
     final response = await _sendWithRetry(
       method: 'PATCH',

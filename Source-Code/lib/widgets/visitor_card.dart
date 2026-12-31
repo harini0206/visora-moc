@@ -7,12 +7,16 @@ class VisitorCard extends StatelessWidget {
   const VisitorCard({
     super.key,
     required this.entry,
+    this.onApprove,
+    this.onReject,
     this.onCheckIn,
     this.onCheckOut,
     this.onDelete,
   });
 
   final VisitorEntry entry;
+  final VoidCallback? onApprove;
+  final VoidCallback? onReject;
   final VoidCallback? onCheckIn;
   final VoidCallback? onCheckOut;
   final VoidCallback? onDelete;
@@ -87,15 +91,39 @@ class VisitorCard extends StatelessWidget {
                 _InfoChip(icon: Icons.qr_code_2, label: entry.passCode),
                 if (entry.vehicleNumber.isNotEmpty)
                   _InfoChip(icon: Icons.directions_car_outlined, label: entry.vehicleNumber),
+                if (entry.approvalRemarks.isNotEmpty)
+                  _InfoChip(icon: Icons.comment_outlined, label: entry.approvalRemarks),
                 _InfoChip(icon: Icons.schedule, label: _timeSummary(entry)),
               ],
             ),
-            if (onCheckIn != null || onCheckOut != null || onDelete != null) ...[
+            if (onApprove != null ||
+                onReject != null ||
+                onCheckIn != null ||
+                onCheckOut != null ||
+                onDelete != null) ...[
               const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  if (entry.status == VisitorStatus.expected && onCheckIn != null)
+                  if (entry.status == VisitorStatus.expected && onApprove != null)
+                    FilledButton.icon(
+                      onPressed: onApprove,
+                      style: FilledButton.styleFrom(backgroundColor: Colors.green.shade600),
+                      icon: const Icon(Icons.check, size: 18),
+                      label: const Text('Approve'),
+                    ),
+                  if (entry.status == VisitorStatus.expected && onReject != null)
+                    OutlinedButton.icon(
+                      onPressed: onReject,
+                      style: OutlinedButton.styleFrom(foregroundColor: colors.error),
+                      icon: const Icon(Icons.close, size: 18),
+                      label: const Text('Reject'),
+                    ),
+                  if ((entry.status == VisitorStatus.expected ||
+                          entry.status == VisitorStatus.approved) &&
+                      onCheckIn != null)
                     FilledButton.icon(
                       onPressed: onCheckIn,
                       icon: const Icon(Icons.login, size: 18),
@@ -107,14 +135,12 @@ class VisitorCard extends StatelessWidget {
                       icon: const Icon(Icons.logout, size: 18),
                       label: const Text('Check Out'),
                     ),
-                  if (onDelete != null) ...[
-                    const SizedBox(width: 8),
+                  if (onDelete != null)
                     IconButton(
                       tooltip: 'Remove entry',
                       onPressed: onDelete,
                       icon: Icon(Icons.delete_outline, color: colors.error),
                     ),
-                  ],
                 ],
               ),
             ],
@@ -139,6 +165,14 @@ class VisitorCard extends StatelessWidget {
           bg: const Color(0xFFDBEAFE),
           fg: const Color(0xFF1D4ED8),
         ),
+      VisitorStatus.approved => (
+          bg: const Color(0xFFDCFCE7),
+          fg: const Color(0xFF15803D),
+        ),
+      VisitorStatus.rejected => (
+          bg: const Color(0xFFFEE2E2),
+          fg: const Color(0xFFB91C1C),
+        ),
       VisitorStatus.expected => (
           bg: const Color(0xFFEDE9FE),
           fg: const Color(0xFF6D28D9),
@@ -151,11 +185,13 @@ class VisitorCard extends StatelessWidget {
   }
 
   static String _timeSummary(VisitorEntry entry) {
-    final target = entry.checkOutTime ?? entry.checkInTime ?? entry.createdAt;
+    final target = entry.checkOutTime ?? entry.checkInTime ?? entry.decidedAt ?? entry.createdAt;
     final h = target.hour.toString().padLeft(2, '0');
     final m = target.minute.toString().padLeft(2, '0');
     final prefix = switch (entry.status) {
       VisitorStatus.checkedIn => 'In at',
+      VisitorStatus.approved => 'Approved',
+      VisitorStatus.rejected => 'Rejected',
       VisitorStatus.checkedOut => 'Out at',
       VisitorStatus.expected => 'Added',
     };

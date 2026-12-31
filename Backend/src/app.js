@@ -337,6 +337,55 @@ export function createRequestHandler({
         }
       }
 
+      const approvalMatch = pathname.match(/^\/api\/visitors\/([^/]+)\/(approve|reject)$/);
+      if (approvalMatch && req.method === 'PATCH') {
+        let claims = null;
+        try {
+          claims = authenticateRequest(req, config.jwt.secret);
+        } catch {
+          claims = null;
+        }
+        if (!claims) {
+          return sendJson(
+            res,
+            401,
+            { error: 'Authentication required to approve or reject visitor requests.' },
+            corsOrigin,
+          );
+        }
+        const action = approvalMatch[2];
+        const permission = action === 'approve' ? 'visitors:approve' : 'visitors:reject';
+        if (!hasPermission(claims.role || 'resident', permission)) {
+          return sendJson(
+            res,
+            403,
+            { error: `Access denied: ${claims.role} role cannot ${action} visitor requests.` },
+            corsOrigin,
+          );
+        }
+        const body = await readJsonBody(req);
+        const id = decodeURIComponent(approvalMatch[1]);
+        const decidedBy = claims.email || claims.sub || '';
+        const updated = action === 'approve'
+          ? await store.approve(id, { remarks: body?.remarks, decidedBy })
+          : await store.reject(id, { remarks: body?.remarks, decidedBy });
+        if (!updated) {
+          return sendJson(res, 404, { error: 'Visitor not found' }, corsOrigin);
+        }
+        return sendJson(
+          res,
+          200,
+          {
+            confirmed: true,
+            message: action === 'approve'
+              ? 'Visitor request approved.'
+              : 'Visitor request rejected.',
+            visitor: updated,
+          },
+          corsOrigin,
+        );
+      }
+
       const actionMatch = pathname.match(/^\/api\/visitors\/([^/]+)\/(check-in|check-out)$/);
       if (actionMatch && req.method === 'PATCH') {
         let claims = null;

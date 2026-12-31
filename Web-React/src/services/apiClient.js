@@ -151,6 +151,30 @@ export const visoraApi = {
     }
     return data;
   },
+  approveVisitor: async (id, remarks = '', options = {}) => {
+    const data = await requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/approve`, {
+      method: 'PATCH',
+      body: { remarks },
+      maxRetries: 1,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.visitor?.id) {
+      throw new ApiError('Database did not confirm visitor approval.');
+    }
+    return data;
+  },
+  rejectVisitor: async (id, remarks = '', options = {}) => {
+    const data = await requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/reject`, {
+      method: 'PATCH',
+      body: { remarks },
+      maxRetries: 1,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.visitor?.id) {
+      throw new ApiError('Database did not confirm visitor rejection.');
+    }
+    return data;
+  },
   checkInVisitor: (id, options = {}) =>
     requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/check-in`, {
       method: 'PATCH',

@@ -17,6 +17,8 @@ enum VisitorPurpose {
 
 enum VisitorStatus {
   expected('Expected'),
+  approved('Approved'),
+  rejected('Rejected'),
   checkedIn('Inside'),
   checkedOut('Checked Out');
 
@@ -44,7 +46,9 @@ class VisitorEntry {
     this.residentName = '',
     this.vehicleNumber = '',
     this.notes = '',
+    this.approvalRemarks = '',
     this.entryDate,
+    this.decidedAt,
     this.checkInTime,
     this.checkOutTime,
   });
@@ -60,12 +64,16 @@ class VisitorEntry {
   final DateTime createdAt;
   final String vehicleNumber;
   final String notes;
+  final String approvalRemarks;
   final DateTime? entryDate;
+  final DateTime? decidedAt;
   final DateTime? checkInTime;
   final DateTime? checkOutTime;
 
   VisitorEntry copyWith({
     VisitorStatus? status,
+    String? approvalRemarks,
+    DateTime? decidedAt,
     DateTime? checkInTime,
     DateTime? checkOutTime,
   }) {
@@ -81,7 +89,9 @@ class VisitorEntry {
       createdAt: createdAt,
       vehicleNumber: vehicleNumber,
       notes: notes,
+      approvalRemarks: approvalRemarks ?? this.approvalRemarks,
       entryDate: entryDate,
+      decidedAt: decidedAt ?? this.decidedAt,
       checkInTime: checkInTime ?? this.checkInTime,
       checkOutTime: checkOutTime ?? this.checkOutTime,
     );
@@ -100,7 +110,9 @@ class VisitorEntry {
       'createdAt': createdAt.toIso8601String(),
       'vehicleNumber': vehicleNumber,
       'notes': notes,
+      'approvalRemarks': approvalRemarks,
       'entryDate': entryDate?.toIso8601String(),
+      'decidedAt': decidedAt?.toIso8601String(),
       'checkInTime': checkInTime?.toIso8601String(),
       'checkOutTime': checkOutTime?.toIso8601String(),
     };
@@ -119,8 +131,12 @@ class VisitorEntry {
       createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
       vehicleNumber: json['vehicleNumber'] as String? ?? '',
       notes: json['notes'] as String? ?? '',
+      approvalRemarks: json['approvalRemarks'] as String? ?? '',
       entryDate: json['entryDate'] != null
           ? DateTime.tryParse(json['entryDate'] as String)
+          : null,
+      decidedAt: json['decidedAt'] != null
+          ? DateTime.tryParse(json['decidedAt'] as String)
           : null,
       checkInTime: json['checkInTime'] != null
           ? DateTime.tryParse(json['checkInTime'] as String)

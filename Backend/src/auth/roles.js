@@ -1,7 +1,12 @@
 export const VALID_ROLES = ['resident', 'security_guard', 'admin'];
 
 export const ROLE_PERMISSIONS = {
-  resident: new Set(['visitors:read', 'visitors:preapprove']),
+  resident: new Set([
+    'visitors:read',
+    'visitors:preapprove',
+    'visitors:approve',
+    'visitors:reject',
+  ]),
   security_guard: new Set([
     'visitors:read',
     'visitors:preapprove',
@@ -12,6 +17,8 @@ export const ROLE_PERMISSIONS = {
   admin: new Set([
     'visitors:read',
     'visitors:preapprove',
+    'visitors:approve',
+    'visitors:reject',
     'visitors:create_walkin',
     'visitors:checkin',
     'visitors:checkout',

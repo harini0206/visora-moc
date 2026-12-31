@@ -475,9 +475,41 @@ export default function App() {
             <div>
               <strong>{v.visitorName}</strong> — Flat {v.flatNumber} ({v.passCode}) •{' '}
               <span>{v.status}</span>
+              {v.approvalRemarks ? ` • Remarks: ${v.approvalRemarks}` : ''}
             </div>
             <div className="row">
               {v.status === 'expected' &&
+                (authSession?.user?.role === 'resident' ||
+                  authSession?.user?.role === 'admin') && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const remarks = window.prompt('Optional approval remarks:', '') ?? '';
+                        visoraApi
+                          .approveVisitor(v.id, remarks, { token: authSession.token })
+                          .then(refreshVisitors)
+                          .catch((err) => setError(err.message));
+                      }}
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() => {
+                        const remarks = window.prompt('Optional rejection remarks:', '') ?? '';
+                        visoraApi
+                          .rejectVisitor(v.id, remarks, { token: authSession.token })
+                          .then(refreshVisitors)
+                          .catch((err) => setError(err.message));
+                      }}
+                    >
+                      Reject
+                    </button>
+                  </>
+                )}
+              {(v.status === 'expected' || v.status === 'approved') &&
                 (authSession?.user?.role === 'security_guard' ||
                   authSession?.user?.role === 'admin') && (
                   <button

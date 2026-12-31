@@ -811,3 +811,129 @@ test('dashboard summary loads real DB counts and updates automatically after cha
     await closeAll();
   }
 });
+
+test('residents can approve or reject visitor requests with optional remarks and guard cannot check in rejected visitors', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    async function createAndLogin(name, email, phone, role) {
+      await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, phone, password: 'Password123', role }),
+      });
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'Password123' }),
+      });
+      return res.json();
+    }
+
+    const resAuth = await createAndLogin('Res', 'resident@visora.app', '9555555551', 'resident');
+    const guardAuth = await createAndLogin('Guard', 'guard2@visora.app', '9555555552', 'security_guard');
+
+    // Create two pending visitors
+    const v1Res = await fetch(`${baseUrl}/api/visitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visitorName: 'Approved Guest',
+        phone: '9876543210',
+        flatNumber: 'A-101',
+        residentName: 'Res',
+        purpose: 'guest',
+        checkInNow: false,
+      }),
+    });
+    const v1 = (await v1Res.json()).visitor;
+
+    const v2Res = await fetch(`${baseUrl}/api/visitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visitorName: 'Rejected Guest',
+        phone: '9876543211',
+        flatNumber: 'A-101',
+        residentName: 'Res',
+        purpose: 'delivery',
+        checkInNow: false,
+      }),
+    });
+    const v2 = (await v2Res.json()).visitor;
+
+    // Security guard cannot approve (403)
+    const guardApproveRes = await fetch(`${baseUrl}/api/visitors/${v1.id}/approve`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${guardAuth.token}`,
+      },
+      body: JSON.stringify({ remarks: 'Should fail' }),
+    });
+    assert.equal(guardApproveRes.status, 403);
+
+    // Resident approves v1 with remarks
+    const approveRes = await fetch(`${baseUrl}/api/visitors/${v1.id}/approve`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resAuth.token}`,
+      },
+      body: JSON.stringify({ remarks: 'Allow at main gate' }),
+    });
+    assert.equal(approveRes.status, 200);
+    const approveJson = await approveRes.json();
+    assert.equal(approveJson.confirmed, true);
+    assert.equal(approveJson.visitor.status, 'approved');
+    assert.equal(approveJson.visitor.approvalRemarks, 'Allow at main gate');
+
+    // Resident rejects v2 with remarks
+    const rejectRes = await fetch(`${baseUrl}/api/visitors/${v2.id}/reject`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resAuth.token}`,
+      },
+      body: JSON.stringify({ remarks: 'Not expecting delivery' }),
+    });
+    assert.equal(rejectRes.status, 200);
+    const rejectJson = await rejectRes.json();
+    assert.equal(rejectJson.confirmed, true);
+    assert.equal(rejectJson.visitor.status, 'rejected');
+    assert.equal(rejectJson.visitor.approvalRemarks, 'Not expecting delivery');
+
+    // Guard can check in approved v1 (200), but cannot check in rejected v2 (400)
+    const guardIn1 = await fetch(`${baseUrl}/api/visitors/${v1.id}/check-in`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${guardAuth.token}` },
+    });
+    assert.equal(guardIn1.status, 200);
+
+    const guardIn2 = await fetch(`${baseUrl}/api/visitors/${v2.id}/check-in`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${guardAuth.token}` },
+    });
+    assert.equal(guardIn2.status, 400);
+  } finally {
+    await closeAll();
+  }
+});
