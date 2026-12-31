@@ -161,3 +161,29 @@ test('loginAccount returns JWT on 200 and readable message on 401', async () => 
     (err) => err.statusCode === 401 && err.message.includes('Invalid email or password'),
   );
 });
+
+test('requestPasswordReset handles email failure (503) and resetPassword handles 200', async () => {
+  await assert.rejects(
+    () =>
+      visoraApi.requestPasswordReset('harini@example.com', {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ error: 'Email service error: SMTP timeout' }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
+          ),
+      }),
+    (err) => err.statusCode === 503 && err.message.includes('Email service error'),
+  );
+
+  const resetOk = await visoraApi.resetPassword(
+    { email: 'harini@example.com', token: 'abc', newPassword: 'NewPassword1' },
+    {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ confirmed: true, message: 'Password reset successfully.' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    },
+  );
+  assert.equal(resetOk.confirmed, true);
+});

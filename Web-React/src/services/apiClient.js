@@ -190,4 +190,28 @@ export const visoraApi = {
         }),
       ...options,
     }),
+  requestPasswordReset: async (email, options = {}) => {
+    const data = await requestWithRetry('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { email },
+      maxRetries: 0,
+      ...options,
+    });
+    if (data?.confirmed !== true) {
+      throw new ApiError('Unable to confirm password reset request.');
+    }
+    return data;
+  },
+  resetPassword: async (payload, options = {}) => {
+    const data = await requestWithRetry('/api/auth/reset-password', {
+      method: 'POST',
+      body: payload,
+      maxRetries: 0,
+      ...options,
+    });
+    if (data?.confirmed !== true) {
+      throw new ApiError('Database did not confirm password reset.');
+    }
+    return data;
+  },
 };

@@ -6,6 +6,7 @@ export function createRequestHandler({
   dbManager,
   store,
   userStore,
+  emailService,
   startedAt = Date.now(),
   getPort = () => config.port,
 }) {
@@ -142,6 +143,68 @@ export function createRequestHandler({
           return sendJson(res, 404, { error: 'User account not found.' }, corsOrigin);
         }
         return sendJson(res, 200, { user }, corsOrigin);
+      }
+
+      // Forgot password -> generate expiring token & send email safely
+      if (req.method === 'POST' && pathname === '/api/auth/forgot-password') {
+        const body = await readJsonBody(req);
+        const { user, resetToken, expiresAt } = await userStore.requestPasswordReset(
+          body?.email,
+          { ttlSeconds: config.jwt.resetTokenTtlSeconds },
+        );
+
+        const emailResult = await emailService.sendPasswordResetEmail({
+          toEmail: user.email,
+          name: user.name,
+          resetToken,
+          expiresAt,
+        });
+
+        if (!emailResult.delivered) {
+          await userStore.clearPasswordResetToken(user.id).catch(() => {});
+          return sendJson(
+            res,
+            503,
+            {
+              error: emailResult.error || 'Unable to send password reset email right now.',
+            },
+            corsOrigin,
+          );
+        }
+
+        return sendJson(
+          res,
+          200,
+          {
+            confirmed: true,
+            message: 'Password reset instructions sent to your email.',
+            expiresAt,
+            ...(config.nodeEnv !== 'production' && emailService.mode === 'mock'
+              ? { devPreviewToken: resetToken }
+              : {}),
+          },
+          corsOrigin,
+        );
+      }
+
+      // Reset password -> verify token & expiry, update scrypt hash
+      if (req.method === 'POST' && pathname === '/api/auth/reset-password') {
+        const body = await readJsonBody(req);
+        const user = await userStore.resetPassword({
+          email: body?.email,
+          token: body?.token,
+          newPassword: body?.newPassword,
+        });
+        return sendJson(
+          res,
+          200,
+          {
+            confirmed: true,
+            message: 'Password reset successfully. You can now sign in.',
+            user,
+          },
+          corsOrigin,
+        );
       }
 
       // List visitors

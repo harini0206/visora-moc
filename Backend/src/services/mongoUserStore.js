@@ -153,8 +153,120 @@ export class MongoUserStore {
   async findById(id) {
     const userDoc = await this.#collection().findOne(
       { id },
-      { projection: { _id: 0, passwordHash: 0, passwordSalt: 0 } },
+      { projection: { _id: 0, passwordHash: 0, passwordSalt: 0, resetTokenHash: 0 } },
     );
     return userDoc || null;
+  }
+
+  async requestPasswordReset(rawEmail, { ttlSeconds = 900 } = {}) {
+    const email = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
+    if (!EMAIL_REGEX.test(email)) {
+      const err = new Error('Enter a valid email address.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const col = this.#collection();
+    const userDoc = await col.findOne({ email }, { projection: { _id: 0 } });
+    if (!userDoc) {
+      const err = new Error('No account found with this email ID.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const resetToken = crypto.randomBytes(16).toString('hex');
+    const resetTokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
+    const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
+
+    const updated = await col.findOneAndUpdate(
+      { id: userDoc.id },
+      { $set: { resetTokenHash, resetTokenExpiresAt: expiresAt } },
+      { returnDocument: 'after', projection: { _id: 0 } },
+    );
+    if (!updated) {
+      const err = new Error('Unable to save password reset token.');
+      err.statusCode = 500;
+      throw err;
+    }
+
+    return {
+      user: { id: userDoc.id, name: userDoc.name, email: userDoc.email },
+      resetToken,
+      expiresAt,
+    };
+  }
+
+  async clearPasswordResetToken(userId) {
+    await this.#collection().findOneAndUpdate(
+      { id: userId },
+      { $unset: { resetTokenHash: '', resetTokenExpiresAt: '' } },
+    );
+  }
+
+  async resetPassword({ email: rawEmail, token: rawToken, newPassword }) {
+    const email = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
+    const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+    const password = typeof newPassword === 'string' ? newPassword : '';
+
+    if (!EMAIL_REGEX.test(email) || !token) {
+      const err = new Error('Email ID and reset token are required.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+      const err = new Error(
+        'New password must be at least 8 characters and include a letter and a number.',
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const col = this.#collection();
+    const userDoc = await col.findOne({ email }, { projection: { _id: 0 } });
+    if (!userDoc || !userDoc.resetTokenHash || !userDoc.resetTokenExpiresAt) {
+      const err = new Error('Invalid or expired password reset token.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const expiresMs = Date.parse(userDoc.resetTokenExpiresAt);
+    if (Number.isNaN(expiresMs) || Date.now() > expiresMs) {
+      await this.clearPasswordResetToken(userDoc.id);
+      const err = new Error('Password reset token has expired. Please request a new one.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const providedHash = crypto.createHash('sha256').update(token).digest();
+    const storedHash = Buffer.from(userDoc.resetTokenHash, 'hex');
+    if (
+      providedHash.length !== storedHash.length ||
+      !crypto.timingSafeEqual(providedHash, storedHash)
+    ) {
+      const err = new Error('Invalid or expired password reset token.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const { salt, hash } = hashPassword(password);
+    const updated = await col.findOneAndUpdate(
+      { id: userDoc.id },
+      {
+        $set: { passwordHash: hash, passwordSalt: salt },
+        $unset: { resetTokenHash: '', resetTokenExpiresAt: '' },
+      },
+      { returnDocument: 'after', projection: { _id: 0 } },
+    );
+    if (!updated) {
+      const err = new Error('Database did not confirm password reset.');
+      err.statusCode = 500;
+      throw err;
+    }
+
+    return {
+      id: userDoc.id,
+      name: userDoc.name,
+      email: userDoc.email,
+    };
   }
 }

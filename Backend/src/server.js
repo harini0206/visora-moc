@@ -2,6 +2,7 @@ import http from 'node:http';
 
 import { loadConfig } from './config/env.js';
 import { MongoConnectionManager } from './db/mongoClient.js';
+import { EmailService } from './services/emailService.js';
 import { MongoUserStore } from './services/mongoUserStore.js';
 import { MongoVisitorStore } from './services/mongoVisitorStore.js';
 import { createRequestHandler } from './app.js';
@@ -23,6 +24,8 @@ export async function startServer(overrides = {}) {
 
   const store = new MongoVisitorStore(dbManager);
   const userStore = new MongoUserStore(dbManager);
+  const emailService =
+    overrides.emailService || new EmailService({ mode: config.email.mode });
 
   let activePort = await findAvailablePort(config.port, config.host, {
     strict: config.strictPort,
@@ -33,6 +36,7 @@ export async function startServer(overrides = {}) {
     dbManager,
     store,
     userStore,
+    emailService,
     getPort: () => activePort,
   });
 

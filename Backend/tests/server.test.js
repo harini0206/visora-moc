@@ -4,6 +4,7 @@ import net from 'node:net';
 import { EventEmitter } from 'node:events';
 
 import { MongoConnectionManager } from '../src/db/mongoClient.js';
+import { EmailService } from '../src/services/emailService.js';
 import { startServer } from '../src/server.js';
 
 function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
@@ -72,8 +73,14 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
               async findOneAndUpdate(query, update) {
                 const idx = records.findIndex((r) => r.id === query.id);
                 if (idx === -1) return null;
-                records[idx] = { ...records[idx], ...update.$set };
-                return { ...records[idx] };
+                const next = { ...records[idx], ...(update.$set || {}) };
+                if (update.$unset) {
+                  for (const key of Object.keys(update.$unset)) {
+                    delete next[key];
+                  }
+                }
+                records[idx] = next;
+                return { ...next };
               },
               async deleteOne(query) {
                 const idx = records.findIndex((r) => r.id === query.id);
@@ -411,6 +418,147 @@ test('create account validates fields, hashes password in MongoDB, and prevents 
       headers: { Authorization: 'Bearer invalid.jwt.token' },
     });
     assert.equal(badTokenRes.status, 401);
+  } finally {
+    await closeAll();
+  }
+});
+
+test('forgot/reset password handles token expiry, single-use reset, and email failures without crashing', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  let failEmail = true;
+  const emailService = new EmailService({
+    mode: 'mock',
+    logger: { log() {}, error() {} },
+    sender: async () => {
+      if (failEmail) {
+        throw new Error('SMTP gateway timeout');
+      }
+    },
+  });
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+    emailService,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    // Register user
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Harini S',
+        email: 'harini@example.com',
+        phone: '9876543210',
+        password: 'OldPassword1',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+
+    // 1. Email service failure -> 503 without crashing, token cleared
+    const failRes = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'harini@example.com' }),
+    });
+    assert.equal(failRes.status, 503);
+    const failJson = await failRes.json();
+    assert.match(failJson.error, /Email service error/i);
+    assert.equal(mock.collections.users[0].resetTokenHash, undefined);
+
+    // 2. Email service recovers -> returns devPreviewToken
+    failEmail = false;
+    const reqRes = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'harini@example.com' }),
+    });
+    assert.equal(reqRes.status, 200);
+    const reqJson = await reqRes.json();
+    assert.equal(reqJson.confirmed, true);
+    assert.ok(reqJson.devPreviewToken);
+
+    // 3. Invalid token rejected (400)
+    const badResetRes = await fetch(`${baseUrl}/api/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'harini@example.com',
+        token: 'wrong-token',
+        newPassword: 'NewPassword1',
+      }),
+    });
+    assert.equal(badResetRes.status, 400);
+
+    // 4. Valid token resets password (200)
+    const resetRes = await fetch(`${baseUrl}/api/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'harini@example.com',
+        token: reqJson.devPreviewToken,
+        newPassword: 'NewPassword1',
+      }),
+    });
+    assert.equal(resetRes.status, 200);
+
+    // 5. Token cannot be reused (single-use)
+    const reuseRes = await fetch(`${baseUrl}/api/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'harini@example.com',
+        token: reqJson.devPreviewToken,
+        newPassword: 'AnotherPassword1',
+      }),
+    });
+    assert.equal(reuseRes.status, 400);
+
+    // 6. Login works with new password
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'harini@example.com',
+        password: 'NewPassword1',
+      }),
+    });
+    assert.equal(loginRes.status, 200);
+
+    // 7. Expired token rejected (400)
+    await fetch(`${baseUrl}/api/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'harini@example.com' }),
+    });
+    mock.collections.users[0].resetTokenExpiresAt = new Date(Date.now() - 60000).toISOString();
+    const expiredRes = await fetch(`${baseUrl}/api/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'harini@example.com',
+        token: 'any-token',
+        newPassword: 'NewPassword2',
+      }),
+    });
+    assert.equal(expiredRes.status, 400);
+    const expiredJson = await expiredRes.json();
+    assert.match(expiredJson.error, /expired/i);
   } finally {
     await closeAll();
   }

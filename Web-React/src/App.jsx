@@ -28,6 +28,11 @@ export default function App() {
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [authSession, setAuthSession] = useState(null);
 
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetStatus, setResetStatus] = useState(null);
+
   async function refreshVisitors() {
     setLoading(true);
     setError('');
@@ -128,6 +133,37 @@ export default function App() {
       setLoginStatus({ ok: false, message: err.message });
     } finally {
       setLoginSubmitting(false);
+    }
+  }
+
+  async function handleForgotPassword(e) {
+    e.preventDefault();
+    setResetStatus(null);
+    try {
+      const res = await visoraApi.requestPasswordReset(resetEmail.trim());
+      if (res.devPreviewToken) {
+        setResetToken(res.devPreviewToken);
+      }
+      setResetStatus({ ok: true, message: res.message });
+    } catch (err) {
+      setResetStatus({ ok: false, message: err.message });
+    }
+  }
+
+  async function handleResetPassword(e) {
+    e.preventDefault();
+    setResetStatus(null);
+    try {
+      const res = await visoraApi.resetPassword({
+        email: resetEmail.trim(),
+        token: resetToken.trim(),
+        newPassword: resetNewPassword,
+      });
+      setResetStatus({ ok: true, message: res.message });
+      setResetToken('');
+      setResetNewPassword('');
+    } catch (err) {
+      setResetStatus({ ok: false, message: err.message });
     }
   }
 
@@ -252,6 +288,44 @@ export default function App() {
         {loginStatus && !authSession && (
           <p className={loginStatus.ok ? 'status-ok' : 'status-err'} style={{ marginBottom: 0 }}>
             {loginStatus.message}
+          </p>
+        )}
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Forgot &amp; Reset Password</h3>
+        <form className="row" onSubmit={handleForgotPassword} style={{ marginBottom: 12 }}>
+          <input
+            type="email"
+            placeholder="Registered Email ID"
+            value={resetEmail}
+            onChange={(e) => setResetEmail(e.target.value)}
+            required
+          />
+          <button type="submit">Send Reset Instructions</button>
+        </form>
+        <form className="row" onSubmit={handleResetPassword}>
+          <input
+            placeholder="Reset Token"
+            value={resetToken}
+            onChange={(e) => setResetToken(e.target.value)}
+            required
+          />
+          <input
+            type="password"
+            placeholder="New Password (min 8 chars)"
+            value={resetNewPassword}
+            onChange={(e) => setResetNewPassword(e.target.value)}
+            minLength={8}
+            required
+          />
+          <button type="submit" className="secondary">
+            Reset Password
+          </button>
+        </form>
+        {resetStatus && (
+          <p className={resetStatus.ok ? 'status-ok' : 'status-err'} style={{ marginBottom: 0 }}>
+            {resetStatus.message}
           </p>
         )}
       </div>

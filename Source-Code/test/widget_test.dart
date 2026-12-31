@@ -10,6 +10,7 @@ import 'package:rainwater_calculator/app.dart';
 import 'package:rainwater_calculator/core/api_config.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
 import 'package:rainwater_calculator/screens/create_account_screen.dart';
+import 'package:rainwater_calculator/screens/forgot_password_screen.dart';
 import 'package:rainwater_calculator/screens/login_screen.dart';
 import 'package:rainwater_calculator/services/api_client.dart';
 
@@ -188,5 +189,63 @@ void main() {
       find.text('Invalid email or password. Please check your credentials and try again.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('ForgotPasswordScreen handles email failure and successful password reset',
+      (tester) async {
+    var failEmail = true;
+    final mockClient = MockClient((request) async {
+      if (request.url.path.endsWith('/forgot-password')) {
+        if (failEmail) {
+          return http.Response(
+            jsonEncode({'error': 'Email service error: SMTP unavailable'}),
+            503,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'confirmed': true,
+            'message': 'Password reset instructions sent to your email.',
+            'devPreviewToken': 'reset123token',
+          }),
+          200,
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'confirmed': true,
+          'message': 'Password reset successfully. You can now sign in.',
+        }),
+        200,
+      );
+    });
+
+    final api = VisoraApiClient(httpClient: mockClient);
+    await tester.pumpWidget(MaterialApp(home: ForgotPasswordScreen(apiClient: api)));
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Registered Email ID'),
+      'harini@example.com',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Send Reset Instructions'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Email service error: SMTP unavailable'), findsOneWidget);
+
+    failEmail = false;
+    await tester.tap(find.widgetWithText(FilledButton, 'Send Reset Instructions'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Password reset instructions sent to your email.'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'New Password'), 'NewPass123');
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Reset Password'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Password reset successfully. You can now sign in.'), findsOneWidget);
   });
 }

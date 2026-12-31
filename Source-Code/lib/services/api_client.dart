@@ -309,6 +309,42 @@ class VisoraApiClient {
     };
   }
 
+  Future<Map<String, dynamic>> requestPasswordReset(String email) async {
+    final response = await _sendWithRetry(
+      method: 'POST',
+      uri: ApiConfig.endpoint('/api/auth/forgot-password'),
+      body: {'email': email.trim()},
+      maxRetries: 0,
+    );
+    final data = _decodeSuccessMap(response);
+    if (data['confirmed'] != true) {
+      throw const ApiException('Unable to confirm password reset request.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> resetPassword({
+    required String email,
+    required String token,
+    required String newPassword,
+  }) async {
+    final response = await _sendWithRetry(
+      method: 'POST',
+      uri: ApiConfig.endpoint('/api/auth/reset-password'),
+      body: {
+        'email': email.trim(),
+        'token': token.trim(),
+        'newPassword': newPassword,
+      },
+      maxRetries: 0,
+    );
+    final data = _decodeSuccessMap(response);
+    if (data['confirmed'] != true) {
+      throw const ApiException('Database did not confirm password reset.');
+    }
+    return data;
+  }
+
   void dispose() {
     _client.close();
   }

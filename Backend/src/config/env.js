@@ -64,6 +64,10 @@ export function loadConfig(envFilePath = path.join(BACKEND_ROOT, '.env')) {
     jwt: {
       secret: process.env.JWT_SECRET || 'visora-dev-secret-change-in-production',
       expiresInSeconds: parsePositiveInt(process.env.JWT_EXPIRES_IN_SECONDS, 86400),
+      resetTokenTtlSeconds: parsePositiveInt(process.env.RESET_TOKEN_TTL_SECONDS, 900),
+    },
+    email: {
+      mode: process.env.EMAIL_SERVICE_MODE || 'mock',
     },
     mongo: {
       uri: process.env.MONGODB_URI ?? 'mongodb://127.0.0.1:27017/visora',
