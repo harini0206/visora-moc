@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react';
 
 import { getBaseUrl, setBaseUrl } from './config/apiConfig.js';
 import { visoraApi } from './services/apiClient.js';
+import {
+  enqueuePendingAction,
+  flushPendingQueue,
+  loadPendingQueue,
+} from './services/offlineSync.js';
 
 export default function App() {
   const [baseUrlInput, setBaseUrlInput] = useState(() => getBaseUrl());
@@ -75,6 +80,12 @@ export default function App() {
   const [reportPeriod, setReportPeriod] = useState('daily');
   const [reportQuery, setReportQuery] = useState('');
   const [visitorReport, setVisitorReport] = useState(null);
+
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  );
+  const [pendingSyncCount, setPendingSyncCount] = useState(() => loadPendingQueue().length);
+  const [syncMessage, setSyncMessage] = useState('');
 
   const [acctName, setAcctName] = useState('');
   const [acctEmail, setAcctEmail] = useState('');
@@ -209,6 +220,29 @@ export default function App() {
       setVisitorNotes('');
       await refreshVisitors();
     } catch (err) {
+      if (err?.retryable || err?.statusCode === 503) {
+        setIsOffline(true);
+        const q = enqueuePendingAction('createVisitor', {
+          body: {
+            visitorName: visitorName.trim(),
+            phone: phone.trim(),
+            residentName: residentName.trim(),
+            flatNumber: flatNumber.trim(),
+            purpose,
+            entryDate,
+            notes: visitorNotes.trim(),
+            checkInNow:
+              authSession?.user?.role === 'security_guard' || authSession?.user?.role === 'admin',
+          },
+          token: authSession?.token,
+        });
+        setPendingSyncCount(q.length);
+        setVisitorStatusMsg({
+          ok: true,
+          message: 'Saved offline. Will sync automatically when connection returns.',
+        });
+        return;
+      }
       setVisitorStatusMsg({ ok: false, message: err.message });
     }
   }
@@ -557,8 +591,43 @@ export default function App() {
     }
   }
 
+  async function handleReconnectAndSync() {
+    setSyncMessage('Checking connection...');
+    const result = await visoraApi.testConnection();
+    setHealth(result);
+    if (!result.ok) {
+      setIsOffline(true);
+      setSyncMessage(`Offline: ${result.message}`);
+      return;
+    }
+    setIsOffline(false);
+    const flush = await flushPendingQueue(visoraApi);
+    setPendingSyncCount(flush.remaining);
+    if (flush.synced > 0) {
+      setSyncMessage(`Synchronized ${flush.synced} pending change(s).`);
+    } else if (flush.error) {
+      setSyncMessage(`Sync paused: ${flush.error}`);
+    } else {
+      setSyncMessage('Connected and up to date.');
+    }
+    await refreshVisitors();
+  }
+
   useEffect(() => {
     handleTestConnection();
+    const onOnline = () => {
+      handleReconnectAndSync();
+    };
+    const onOffline = () => {
+      setIsOffline(true);
+      setSyncMessage('Network offline. Changes will be queued safely.');
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, []);
 
   return (
@@ -569,6 +638,26 @@ export default function App() {
           Smart Gate &amp; Visitor Management — Blue, Purple &amp; White Web Portal
         </p>
       </div>
+
+      {(isOffline || pendingSyncCount > 0 || syncMessage) && (
+        <div
+          className="card"
+          style={{
+            background: isOffline ? '#fef2f2' : '#eef2ff',
+            borderColor: isOffline ? '#fecaca' : '#c7d2fe',
+          }}
+        >
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <strong style={{ color: isOffline ? '#b91c1c' : '#3730a3' }}>
+              {isOffline ? 'Offline Mode' : 'Network Recovery'} • Pending Sync: {pendingSyncCount}
+              {syncMessage ? ` • ${syncMessage}` : ''}
+            </strong>
+            <button type="button" onClick={handleReconnectAndSync}>
+              Retry &amp; Sync
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="kpi-grid">
         <div className="kpi-card">

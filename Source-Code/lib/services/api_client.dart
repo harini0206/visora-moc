@@ -66,9 +66,13 @@ class DashboardSummary {
 }
 
 class VisoraApiClient {
-  VisoraApiClient({http.Client? httpClient}) : _client = httpClient ?? http.Client();
+  VisoraApiClient({
+    http.Client? httpClient,
+    this.retryBaseDelay = const Duration(milliseconds: 300),
+  }) : _client = httpClient ?? http.Client();
 
   final http.Client _client;
+  final Duration retryBaseDelay;
 
   Future<BackendHealthResult> testConnection() async {
     final sw = Stopwatch()..start();
@@ -622,7 +626,7 @@ class VisoraApiClient {
         final retryable = response.statusCode == 503 || response.statusCode >= 500;
         if (retryable && attempt < maxRetries) {
           attempt += 1;
-          await Future<void>.delayed(Duration(milliseconds: 300 * attempt));
+          await Future<void>.delayed(retryBaseDelay * (1 << (attempt - 1)));
           continue;
         }
 
@@ -634,11 +638,11 @@ class VisoraApiClient {
       } on TimeoutException {
         if (attempt < maxRetries) {
           attempt += 1;
-          await Future<void>.delayed(Duration(milliseconds: 300 * attempt));
+          await Future<void>.delayed(retryBaseDelay * (1 << (attempt - 1)));
           continue;
         }
         throw const ApiException(
-          'Request timed out. Check that the backend server is running and reachable.',
+          'Connection timed out. Working offline until the server responds.',
           isRetryable: true,
         );
       } on ApiException {
@@ -646,15 +650,18 @@ class VisoraApiClient {
       } on http.ClientException {
         if (attempt < maxRetries) {
           attempt += 1;
-          await Future<void>.delayed(Duration(milliseconds: 300 * attempt));
+          await Future<void>.delayed(retryBaseDelay * (1 << (attempt - 1)));
           continue;
         }
         throw const ApiException(
-          'Cannot reach the backend server. Verify the configured API URL and network.',
+          'Host unreachable. Working offline until connectivity returns.',
           isRetryable: true,
         );
       } catch (_) {
-        throw const ApiException('Unexpected network error while contacting the backend.');
+        throw const ApiException(
+          'Unexpected network error while contacting the backend.',
+          isRetryable: true,
+        );
       }
     }
   }

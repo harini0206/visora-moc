@@ -12,6 +12,12 @@ import {
   testBackendConnection,
   visoraApi,
 } from '../src/services/apiClient.js';
+import {
+  enqueuePendingAction,
+  flushPendingQueue,
+  loadPendingQueue,
+  savePendingQueue,
+} from '../src/services/offlineSync.js';
 
 test('centralized base URL validation and normalization without hardcoded IPs', () => {
   assert.equal(normalizeBaseUrl('http://localhost:4000/'), 'http://localhost:4000');
@@ -542,4 +548,36 @@ test('getVisitorReport and getVisitorReportCsvUrl support daily/weekly/monthly, 
   const csvUrl = visoraApi.getVisitorReportCsvUrl({ period: 'weekly', q: 'A-101' });
   assert.ok(csvUrl.includes('period=weekly'));
   assert.ok(csvUrl.includes('format=csv'));
+});
+
+test('offlineSync queues pending actions when offline and flushes them when reconnected', async () => {
+  const store = {};
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => store[k] ?? null,
+      setItem: (k, v) => {
+        store[k] = String(v);
+      },
+    },
+  };
+
+  savePendingQueue([]);
+  enqueuePendingAction('createVisitor', {
+    body: { visitorName: 'Offline Guest' },
+    token: 'tok',
+  });
+  assert.equal(loadPendingQueue().length, 1);
+
+  let createdCount = 0;
+  const result = await flushPendingQueue({
+    createVisitor: async () => {
+      createdCount += 1;
+      return { confirmed: true, visitor: { id: 'v-sync' } };
+    },
+  });
+
+  assert.equal(result.synced, 1);
+  assert.equal(result.remaining, 0);
+  assert.equal(createdCount, 1);
+  assert.equal(loadPendingQueue().length, 0);
 });

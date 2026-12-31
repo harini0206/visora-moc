@@ -8,6 +8,7 @@ import 'screens/history_screen.dart';
 import 'screens/register_visitor_screen.dart';
 import 'screens/security_guard_screen.dart';
 import 'theme/app_theme.dart';
+import 'widgets/offline_status_banner.dart';
 
 typedef RainWaterApp = VisoraApp;
 
@@ -85,9 +86,16 @@ class _VisoraAppState extends State<VisoraApp> {
               final bodyContent = Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1080),
-                  child: IndexedStack(
-                    index: safeIndex,
-                    children: destinations,
+                  child: Column(
+                    children: [
+                      OfflineStatusBanner(provider: _provider),
+                      Expanded(
+                        child: IndexedStack(
+                          index: safeIndex,
+                          children: destinations,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import '../core/api_config.dart';
 import '../models/app_notification.dart';
 import '../models/feedback_entry.dart';
 import '../models/parking_slot.dart';
+import '../models/pending_sync_action.dart';
 import '../models/security_models.dart';
 import '../models/sos_alert.dart';
 import '../models/user_session.dart';
@@ -13,6 +15,7 @@ import '../models/visitor_entry.dart';
 import '../models/visitor_report.dart';
 import '../services/api_client.dart';
 import '../services/notification_service.dart';
+import '../services/sync_queue_service.dart';
 import '../services/visitor_storage_service.dart';
 
 class VisitorProvider extends ChangeNotifier {
@@ -20,14 +23,17 @@ class VisitorProvider extends ChangeNotifier {
     VisitorStorageService? storage,
     VisoraApiClient? apiClient,
     NotificationService? notificationService,
+    SyncQueueService? syncQueueService,
     this.useRemoteBackend = false,
   })  : _storage = storage ?? VisitorStorageService(),
         _apiClient = apiClient ?? VisoraApiClient(),
-        _notificationService = notificationService ?? NotificationService();
+        _notificationService = notificationService ?? NotificationService(),
+        _syncQueueService = syncQueueService ?? SyncQueueService();
 
   final VisitorStorageService _storage;
   final VisoraApiClient _apiClient;
   final NotificationService _notificationService;
+  final SyncQueueService _syncQueueService;
   final bool useRemoteBackend;
 
   final List<VisitorEntry> _visitors = [];
@@ -37,6 +43,10 @@ class VisitorProvider extends ChangeNotifier {
   final List<FeedbackEntry> _feedbackEntries = [];
   final List<SosAlert> _sosAlerts = [];
   final List<ParkingSlot> _parkingSlots = ParkingSlot.defaultSeeds();
+  final List<PendingSyncAction> _pendingSyncQueue = [];
+  NetworkConnectionState _connectionState = NetworkConnectionState.online;
+  Timer? _monitorTimer;
+  String? _lastSyncMessage;
   String? _lastNotificationStatus;
   bool _isLoading = true;
   bool _isTestingConnection = false;
@@ -79,6 +89,134 @@ class VisitorProvider extends ChangeNotifier {
   List<FeedbackEntry> get feedbackEntries => List.unmodifiable(_feedbackEntries);
   List<SosAlert> get sosAlerts => List.unmodifiable(_sosAlerts);
   List<ParkingSlot> get parkingSlots => List.unmodifiable(_parkingSlots);
+  List<PendingSyncAction> get pendingSyncActions => List.unmodifiable(_pendingSyncQueue);
+  int get pendingSyncCount => _pendingSyncQueue.length;
+  NetworkConnectionState get connectionState => _connectionState;
+  bool get isOffline => _connectionState == NetworkConnectionState.offline;
+  String? get lastSyncMessage => _lastSyncMessage;
+
+  void startNetworkMonitoring({Duration interval = const Duration(seconds: 20)}) {
+    _monitorTimer?.cancel();
+    _monitorTimer = Timer.periodic(interval, (_) {
+      if (useRemoteBackend && (isOffline || _pendingSyncQueue.isNotEmpty)) {
+        checkConnectivityAndSync();
+      }
+    });
+  }
+
+  Future<void> _enqueueSyncAction(SyncActionType type, Map<String, dynamic> payload) async {
+    final action = PendingSyncAction(
+      id: 'sync-${DateTime.now().microsecondsSinceEpoch}-${_pendingSyncQueue.length}',
+      type: type,
+      payload: payload,
+      createdAt: DateTime.now(),
+    );
+    _pendingSyncQueue.add(action);
+    await _syncQueueService.saveQueue(_pendingSyncQueue);
+    notifyListeners();
+  }
+
+  Future<bool> checkConnectivityAndSync() async {
+    _connectionState = NetworkConnectionState.reconnecting;
+    notifyListeners();
+
+    final health = await _apiClient.testConnection();
+    _lastHealthResult = health;
+
+    if (!health.ok) {
+      _connectionState = NetworkConnectionState.offline;
+      _lastError = health.message;
+      _lastSyncMessage = 'Offline: ${health.message}';
+      notifyListeners();
+      return false;
+    }
+
+    _lastError = null;
+    if (_pendingSyncQueue.isEmpty) {
+      _connectionState = NetworkConnectionState.online;
+      _lastSyncMessage = 'Connected (${health.latencyMs ?? 0} ms)';
+      await refreshDashboard();
+      notifyListeners();
+      return true;
+    }
+
+    _connectionState = NetworkConnectionState.syncing;
+    notifyListeners();
+
+    int syncedCount = 0;
+    while (_pendingSyncQueue.isNotEmpty) {
+      final action = _pendingSyncQueue.first;
+      try {
+        await _replaySyncAction(action);
+        _pendingSyncQueue.removeAt(0);
+        syncedCount += 1;
+        await _syncQueueService.saveQueue(_pendingSyncQueue);
+      } on ApiException catch (e) {
+        if (e.isRetryable || e.statusCode == 503) {
+          _pendingSyncQueue[0] = action.copyWith(
+            attempts: action.attempts + 1,
+            lastError: e.message,
+          );
+          await _syncQueueService.saveQueue(_pendingSyncQueue);
+          _connectionState = NetworkConnectionState.offline;
+          _lastError = e.message;
+          _lastSyncMessage = 'Sync paused ($syncedCount synced): ${e.message}';
+          notifyListeners();
+          return false;
+        }
+        // Non-retryable validation/conflict error: drop and record message so queue doesn't wedge
+        _pendingSyncQueue.removeAt(0);
+        await _syncQueueService.saveQueue(_pendingSyncQueue);
+        _lastSyncMessage = 'Skipped conflicted item: ${e.message}';
+      }
+    }
+
+    _connectionState = NetworkConnectionState.online;
+    _lastSyncMessage = 'Synchronized $syncedCount pending change(s).';
+    await refreshDashboard();
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> _replaySyncAction(PendingSyncAction action) async {
+    final p = action.payload;
+    switch (action.type) {
+      case SyncActionType.createVisitor:
+        await _apiClient.createVisitor(
+          visitorName: p['visitorName'] as String? ?? '',
+          phone: p['phone'] as String? ?? '',
+          flatNumber: p['flatNumber'] as String? ?? '',
+          residentName: p['residentName'] as String? ?? '',
+          purpose: VisitorPurpose.fromString(p['purpose'] as String? ?? 'guest'),
+          checkInNow: p['checkInNow'] == true,
+          entryDate: DateTime.tryParse(p['entryDate'] as String? ?? '') ?? DateTime.now(),
+          vehicleNumber: p['vehicleNumber'] as String? ?? '',
+          notes: p['notes'] as String? ?? '',
+        );
+      case SyncActionType.approveVisitor:
+        await _apiClient.approveVisitor(
+          p['id'] as String? ?? '',
+          remarks: p['remarks'] as String? ?? '',
+        );
+      case SyncActionType.rejectVisitor:
+        await _apiClient.rejectVisitor(
+          p['id'] as String? ?? '',
+          remarks: p['remarks'] as String? ?? '',
+        );
+      case SyncActionType.checkInVisitor:
+        await _apiClient.checkInVisitor(p['id'] as String? ?? '');
+      case SyncActionType.checkOutVisitor:
+        await _apiClient.checkOutVisitor(p['id'] as String? ?? '');
+      case SyncActionType.updateParkingSlot:
+        await _apiClient.updateParkingSlot(
+          slotId: p['slotId'] as String? ?? '',
+          status: ParkingStatus.fromApi(p['status'] as String?),
+          vehicleNumber: p['vehicleNumber'] as String? ?? '',
+          assignedFlat: p['assignedFlat'] as String? ?? '',
+          notes: p['notes'] as String? ?? '',
+        );
+    }
+  }
   int get availableParkingCount =>
       _parkingSlots.where((s) => s.status == ParkingStatus.available).length;
   int get occupiedParkingCount =>
@@ -551,6 +689,9 @@ class VisitorProvider extends ChangeNotifier {
     notifyListeners();
 
     await ApiConfig.loadSavedBaseUrl();
+    _pendingSyncQueue
+      ..clear()
+      ..addAll(await _syncQueueService.loadQueue());
 
     if (useRemoteBackend) {
       await refreshDashboard();
@@ -585,10 +726,14 @@ class VisitorProvider extends ChangeNotifier {
         ..clear()
         ..addAll(remote);
       _remoteSummary = summary;
+      _connectionState = NetworkConnectionState.online;
       _lastError = null;
       await _storage.saveVisitors(_visitors);
       notifyListeners();
     } on ApiException catch (e) {
+      if (e.isRetryable || e.statusCode == 503) {
+        _connectionState = NetworkConnectionState.offline;
+      }
       _lastError = e.message;
       notifyListeners();
     }
@@ -672,9 +817,24 @@ class VisitorProvider extends ChangeNotifier {
         await refreshDashboard();
         return created;
       } on ApiException catch (e) {
+        if (!e.isRetryable && e.statusCode != 503) {
+          _lastError = e.message;
+          notifyListeners();
+          rethrow;
+        }
+        _connectionState = NetworkConnectionState.offline;
         _lastError = e.message;
-        notifyListeners();
-        rethrow;
+        await _enqueueSyncAction(SyncActionType.createVisitor, {
+          'visitorName': visitorName.trim(),
+          'phone': phone.trim(),
+          'flatNumber': flatNumber.trim().toUpperCase(),
+          'residentName': residentName.trim(),
+          'purpose': purpose.name,
+          'checkInNow': checkInNow,
+          'entryDate': resolvedEntryDate.toIso8601String(),
+          'vehicleNumber': vehicleNumber.trim().toUpperCase(),
+          'notes': notes.trim(),
+        });
       }
     }
 
@@ -968,6 +1128,7 @@ class VisitorProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _monitorTimer?.cancel();
     _apiClient.dispose();
     super.dispose();
   }

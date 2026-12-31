@@ -11,6 +11,7 @@ import 'package:rainwater_calculator/core/api_config.dart';
 import 'package:rainwater_calculator/models/app_notification.dart';
 import 'package:rainwater_calculator/models/feedback_entry.dart';
 import 'package:rainwater_calculator/models/parking_slot.dart';
+import 'package:rainwater_calculator/models/pending_sync_action.dart';
 import 'package:rainwater_calculator/models/security_models.dart';
 import 'package:rainwater_calculator/models/sos_alert.dart';
 import 'package:rainwater_calculator/models/user_session.dart';
@@ -682,5 +683,98 @@ void main() {
     await tester.tap(find.text('Export CSV'));
     await tester.pumpAndSettle();
     expect(find.text('Report Exported (CSV)'), findsOneWidget);
+  });
+
+  testWidgets('Offline handling queues pending changes on timeout/disconnect and syncs on recovery',
+      (tester) async {
+    var serverReachable = false;
+    var postCalls = 0;
+
+    final mockClient = MockClient((request) async {
+      if (!serverReachable) {
+        throw http.ClientException('Host unreachable');
+      }
+      if (request.url.path == '/health') {
+        return http.Response(
+          jsonEncode({'status': 'ok', 'database': {'connected': true}}),
+          200,
+        );
+      }
+      if (request.url.path == '/api/visitors' && request.method == 'POST') {
+        postCalls += 1;
+        return http.Response(
+          jsonEncode({
+            'confirmed': true,
+            'visitor': {
+              'id': 'synced-1',
+              'visitorName': 'Offline Visitor',
+              'phone': '9876543210',
+              'flatNumber': 'A-101',
+              'residentName': 'Harini',
+              'purpose': 'guest',
+              'status': 'expected',
+              'passCode': 'VIS-8888',
+              'createdAt': DateTime.now().toIso8601String(),
+            },
+          }),
+          201,
+        );
+      }
+      if (request.url.path == '/api/visitors' && request.method == 'GET') {
+        return http.Response(jsonEncode({'count': 0, 'visitors': []}), 200);
+      }
+      if (request.url.path == '/api/dashboard/summary') {
+        return http.Response(
+          jsonEncode({
+            'summary': {
+              'totalVisitors': postCalls,
+              'currentlyInside': 0,
+              'checkedOut': 0,
+              'pendingApprovals': postCalls,
+            }
+          }),
+          200,
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    final api = VisoraApiClient(
+      httpClient: mockClient,
+      retryBaseDelay: const Duration(milliseconds: 1),
+    );
+    final provider = VisitorProvider(apiClient: api, useRemoteBackend: true);
+    await tester.runAsync(() async {
+      await provider.init();
+
+      // Server unreachable -> offline mode, no crash
+      expect(provider.isOffline, isTrue);
+
+      // Add visitor while offline -> queued safely
+      await provider.addVisitor(
+        visitorName: 'Offline Visitor',
+        phone: '9876543210',
+        flatNumber: 'A-101',
+        residentName: 'Harini',
+        purpose: VisitorPurpose.guest,
+        checkInNow: false,
+      );
+      expect(provider.pendingSyncCount, 1);
+    });
+
+    await tester.pumpWidget(VisoraApp(provider: provider));
+    await tester.pump();
+    expect(find.textContaining('Offline Mode'), findsOneWidget);
+
+    // Restore server and trigger Retry & Sync
+    serverReachable = true;
+    await tester.runAsync(() async {
+      await provider.checkConnectivityAndSync();
+    });
+    await tester.pump();
+
+    expect(provider.connectionState, NetworkConnectionState.online);
+    expect(provider.pendingSyncCount, 0);
+    expect(postCalls, 1);
   });
 }
