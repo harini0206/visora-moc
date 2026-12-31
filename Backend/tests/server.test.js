@@ -15,6 +15,7 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
     notifications: [],
     security_logs: [],
     suspicious_reports: [],
+    feedback: [],
   };
   let failNextConnect = shouldFailConnect;
   let failPing = false;
@@ -1450,6 +1451,106 @@ test('security guard module verifies visitors, logs every action with user+times
       assert.equal(log.performedBy, 'sguard@visora.app');
       assert.ok(log.timestamp);
     }
+  } finally {
+    await closeAll();
+  }
+});
+
+test('residents submit complaints/feedback and admins respond and update progress', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    async function createAndLogin(name, email, phone, role) {
+      await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, phone, password: 'Password123', role }),
+      });
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'Password123' }),
+      });
+      return res.json();
+    }
+
+    const resAuth = await createAndLogin('Res', 'fres@visora.app', '9922222221', 'resident');
+    const adminAuth = await createAndLogin('Admin', 'fadmin@visora.app', '9922222222', 'admin');
+
+    // 1. Resident submits complaint
+    const createRes = await fetch(`${baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resAuth.token}`,
+      },
+      body: JSON.stringify({
+        category: 'complaint',
+        title: 'North Gate Intercom',
+        description: 'Intercom buzzer is not ringing in Flat A-101',
+        flatNumber: 'A-101',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createJson = await createRes.json();
+    assert.equal(createJson.confirmed, true);
+    assert.equal(createJson.feedback.status, 'open');
+
+    const fbId = createJson.feedback.id;
+
+    // 2. Resident cannot update complaint progress (403)
+    const resRespond = await fetch(`${baseUrl}/api/feedback/${fbId}/respond`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resAuth.token}`,
+      },
+      body: JSON.stringify({ status: 'resolved', adminResponse: 'Self close' }),
+    });
+    assert.equal(resRespond.status, 403);
+
+    // 3. Admin responds and updates progress (200)
+    const adminRespond = await fetch(`${baseUrl}/api/feedback/${fbId}/respond`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminAuth.token}`,
+      },
+      body: JSON.stringify({
+        status: 'resolved',
+        adminResponse: 'Technician replaced the intercom relay.',
+      }),
+    });
+    assert.equal(adminRespond.status, 200);
+    const adminJson = await adminRespond.json();
+    assert.equal(adminJson.confirmed, true);
+    assert.equal(adminJson.feedback.status, 'resolved');
+    assert.equal(adminJson.feedback.respondedBy, 'fadmin@visora.app');
+
+    // 4. List returns updated status
+    const listRes = await fetch(`${baseUrl}/api/feedback`);
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.count, 1);
+    assert.equal(listJson.feedback[0].status, 'resolved');
   } finally {
     await closeAll();
   }

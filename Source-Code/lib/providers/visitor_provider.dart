@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/api_config.dart';
 import '../models/app_notification.dart';
+import '../models/feedback_entry.dart';
 import '../models/security_models.dart';
 import '../models/user_session.dart';
 import '../models/visitor_entry.dart';
@@ -30,6 +31,7 @@ class VisitorProvider extends ChangeNotifier {
   final List<AppNotification> _notifications = [];
   final List<SecurityAuditLog> _securityLogs = [];
   final List<SuspiciousActivityReport> _suspiciousReports = [];
+  final List<FeedbackEntry> _feedbackEntries = [];
   String? _lastNotificationStatus;
   bool _isLoading = true;
   bool _isTestingConnection = false;
@@ -69,7 +71,90 @@ class VisitorProvider extends ChangeNotifier {
   List<AppNotification> get notifications => List.unmodifiable(_notifications);
   List<SecurityAuditLog> get securityLogs => List.unmodifiable(_securityLogs);
   List<SuspiciousActivityReport> get suspiciousReports => List.unmodifiable(_suspiciousReports);
+  List<FeedbackEntry> get feedbackEntries => List.unmodifiable(_feedbackEntries);
   int get unreadNotificationCount => _notifications.where((n) => !n.read).length;
+
+  Future<FeedbackEntry> submitFeedback({
+    required FeedbackCategory category,
+    required String title,
+    required String description,
+    String flatNumber = '',
+  }) async {
+    final cleanTitle = title.trim();
+    final cleanDesc = description.trim();
+    if (cleanTitle.length < 3) {
+      throw const ApiException('Title must be at least 3 characters.');
+    }
+    if (cleanDesc.length < 5) {
+      throw const ApiException('Description must be at least 5 characters.');
+    }
+
+    if (useRemoteBackend) {
+      final created = await _apiClient.submitFeedback(
+        category: category,
+        title: cleanTitle,
+        description: cleanDesc,
+        flatNumber: flatNumber,
+      );
+      _feedbackEntries.insert(0, created);
+      notifyListeners();
+      return created;
+    }
+
+    final entry = FeedbackEntry(
+      id: 'fb-${DateTime.now().microsecondsSinceEpoch}',
+      category: category,
+      title: cleanTitle,
+      description: cleanDesc,
+      status: FeedbackStatus.open,
+      submittedBy: _actorIdentity,
+      createdAt: DateTime.now(),
+      flatNumber: flatNumber.trim().toUpperCase(),
+    );
+    _feedbackEntries.insert(0, entry);
+    notifyListeners();
+    return entry;
+  }
+
+  Future<FeedbackEntry> respondToFeedback({
+    required String id,
+    required FeedbackStatus status,
+    required String adminResponse,
+  }) async {
+    if (!activeRole.canAccessAdminPanel) {
+      throw const ApiException('Access denied: only administrators can respond and update progress.');
+    }
+    final cleanResp = adminResponse.trim();
+    if (cleanResp.length < 2) {
+      throw const ApiException('Response message is required.');
+    }
+
+    if (useRemoteBackend) {
+      final updated = await _apiClient.respondToFeedback(
+        id: id,
+        status: status,
+        adminResponse: cleanResp,
+      );
+      final idx = _feedbackEntries.indexWhere((f) => f.id == id);
+      if (idx != -1) _feedbackEntries[idx] = updated;
+      notifyListeners();
+      return updated;
+    }
+
+    final idx = _feedbackEntries.indexWhere((f) => f.id == id);
+    if (idx == -1) {
+      throw const ApiException('Complaint/feedback record not found.');
+    }
+    final updated = _feedbackEntries[idx].copyWith(
+      status: status,
+      adminResponse: cleanResp,
+      respondedBy: _actorIdentity,
+      respondedAt: DateTime.now(),
+    );
+    _feedbackEntries[idx] = updated;
+    notifyListeners();
+    return updated;
+  }
 
   String get _actorIdentity =>
       _session?.email ?? _session?.name ?? '${activeRole.label} (Gate Desk)';

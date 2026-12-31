@@ -421,3 +421,38 @@ test('security guard API verifies visitors and reports suspicious activity with 
   );
   assert.equal(reported.report.reportedBy, 'guard@visora.app');
 });
+
+test('submitFeedback and respondToFeedback track status and admin responses', async () => {
+  const created = await visoraApi.submitFeedback(
+    { category: 'complaint', title: 'Gate light', description: 'Lamp out at gate' },
+    'res-token',
+    {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            confirmed: true,
+            feedback: { id: 'fb1', status: 'open', title: 'Gate light' },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+    },
+  );
+  assert.equal(created.feedback.status, 'open');
+
+  const updated = await visoraApi.respondToFeedback(
+    'fb1',
+    { status: 'resolved', adminResponse: 'Replaced bulb' },
+    'admin-token',
+    {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            confirmed: true,
+            feedback: { id: 'fb1', status: 'resolved', adminResponse: 'Replaced bulb' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    },
+  );
+  assert.equal(updated.feedback.status, 'resolved');
+});

@@ -5,6 +5,7 @@ import '../theme/app_theme.dart';
 import '../widgets/approval_dialog.dart';
 import '../widgets/visitor_card.dart';
 import 'create_account_screen.dart';
+import 'feedback_screen.dart';
 import 'login_screen.dart';
 import 'notifications_screen.dart';
 import 'qr_scanner_screen.dart';
@@ -219,6 +220,22 @@ class DashboardScreen extends StatelessWidget {
                       icon: const Icon(Icons.qr_code_scanner),
                       label: const Text('Scan QR'),
                     ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => FeedbackScreen(provider: provider),
+                        ),
+                      );
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white54),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                    icon: const Icon(Icons.feedback_outlined),
+                    label: const Text('Feedback'),
+                  ),
                 ],
               ),
             ],

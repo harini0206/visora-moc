@@ -6,6 +6,8 @@ export const ROLE_PERMISSIONS = {
     'visitors:preapprove',
     'visitors:approve',
     'visitors:reject',
+    'feedback:create',
+    'feedback:read',
   ]),
   security_guard: new Set([
     'visitors:read',
@@ -16,6 +18,8 @@ export const ROLE_PERMISSIONS = {
     'security:verify',
     'security:monitor',
     'security:report',
+    'feedback:create',
+    'feedback:read',
   ]),
   admin: new Set([
     'visitors:read',
@@ -29,6 +33,9 @@ export const ROLE_PERMISSIONS = {
     'security:verify',
     'security:monitor',
     'security:report',
+    'feedback:create',
+    'feedback:read',
+    'feedback:manage',
     'admin:users',
   ]),
 };

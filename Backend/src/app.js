@@ -17,6 +17,7 @@ export function createRequestHandler({
   emailService,
   notificationService,
   securityLogStore,
+  feedbackStore,
   startedAt = Date.now(),
   getPort = () => config.port,
 }) {
@@ -79,12 +80,13 @@ export function createRequestHandler({
         );
       }
 
-      // Guard all visitor, dashboard, notification, security, auth, and admin API routes when database is disconnected
+      // Guard all visitor, dashboard, notification, security, feedback, auth, and admin API routes when database is disconnected
       if (
         (pathname.startsWith('/api/visitors') ||
           pathname.startsWith('/api/dashboard') ||
           pathname.startsWith('/api/notifications') ||
           pathname.startsWith('/api/security') ||
+          pathname.startsWith('/api/feedback') ||
           pathname.startsWith('/api/auth') ||
           pathname.startsWith('/api/admin')) &&
         !dbManager.isConnected()
@@ -256,6 +258,86 @@ export function createRequestHandler({
         const toDate = url.searchParams.get('toDate') || undefined;
         const visitors = await store.list({ status, q, fromDate, toDate });
         return sendJson(res, 200, { count: visitors.length, visitors }, corsOrigin);
+      }
+
+      // Complaints & Feedback routes (/api/feedback)
+      if (pathname.startsWith('/api/feedback')) {
+        if (req.method === 'GET' && pathname === '/api/feedback') {
+          const status = url.searchParams.get('status') || undefined;
+          const category = url.searchParams.get('category') || undefined;
+          const items = feedbackStore ? await feedbackStore.list({ status, category }) : [];
+          return sendJson(res, 200, { count: items.length, feedback: items }, corsOrigin);
+        }
+
+        let claims = null;
+        try {
+          claims = authenticateRequest(req, config.jwt.secret);
+        } catch {
+          claims = null;
+        }
+        if (!claims) {
+          return sendJson(
+            res,
+            401,
+            { error: 'Authentication required for complaint/feedback actions.' },
+            corsOrigin,
+          );
+        }
+        const role = claims.role || 'resident';
+        const actor = claims.email || claims.name || claims.sub || 'resident';
+
+        if (req.method === 'POST' && pathname === '/api/feedback') {
+          const body = await readJsonBody(req);
+          const created = await feedbackStore.create({
+            category: body?.category,
+            title: body?.title,
+            description: body?.description,
+            flatNumber: body?.flatNumber,
+            submittedBy: actor,
+            submittedByRole: role,
+          });
+          return sendJson(
+            res,
+            201,
+            {
+              confirmed: true,
+              message: 'Submitted successfully. You can track its status here.',
+              feedback: created,
+            },
+            corsOrigin,
+          );
+        }
+
+        const respondMatch = pathname.match(/^\/api\/feedback\/([^/]+)\/respond$/);
+        if (respondMatch && req.method === 'PATCH') {
+          if (!hasPermission(role, 'feedback:manage')) {
+            return sendJson(
+              res,
+              403,
+              { error: `Access denied: ${role} role cannot update complaint/feedback progress.` },
+              corsOrigin,
+            );
+          }
+          const body = await readJsonBody(req);
+          const updated = await feedbackStore.respond(decodeURIComponent(respondMatch[1]), {
+            status: body?.status,
+            adminResponse: body?.adminResponse,
+            respondedBy: actor,
+          });
+          if (!updated) {
+            return sendJson(res, 404, { error: 'Complaint/feedback record not found.' }, corsOrigin);
+          }
+          return sendJson(
+            res,
+            200,
+            {
+              confirmed: true,
+              message: 'Complaint/feedback progress updated.',
+              feedback: updated,
+            },
+            corsOrigin,
+          );
+        }
       }
 
       // Security Guard module routes (/api/security/*)

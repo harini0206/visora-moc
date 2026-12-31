@@ -265,6 +265,34 @@ export const visoraApi = {
     }
     return data;
   },
+  listFeedback: (options = {}) =>
+    requestWithRetry('/api/feedback', { method: 'GET', ...options }),
+  submitFeedback: async (payload, token, options = {}) => {
+    const data = await requestWithRetry('/api/feedback', {
+      method: 'POST',
+      body: payload,
+      token,
+      maxRetries: 0,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.feedback?.id) {
+      throw new ApiError('Database did not confirm feedback submission.');
+    }
+    return data;
+  },
+  respondToFeedback: async (id, payload, token, options = {}) => {
+    const data = await requestWithRetry(`/api/feedback/${encodeURIComponent(id)}/respond`, {
+      method: 'PATCH',
+      body: payload,
+      token,
+      maxRetries: 1,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.feedback?.id) {
+      throw new ApiError('Database did not confirm feedback update.');
+    }
+    return data;
+  },
   registerAccount: async (payload, options = {}) => {
     const data = await requestWithRetry('/api/auth/register', {
       method: 'POST',

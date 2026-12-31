@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/api_config.dart';
 import '../models/app_notification.dart';
+import '../models/feedback_entry.dart';
 import '../models/security_models.dart';
 import '../models/visitor_entry.dart';
 
@@ -324,6 +325,67 @@ class VisoraApiClient {
       throw const ApiException('Database did not confirm suspicious activity report.');
     }
     return SuspiciousActivityReport.fromJson(report);
+  }
+
+  Future<List<FeedbackEntry>> fetchFeedback() async {
+    final response = await _sendWithRetry(
+      method: 'GET',
+      uri: ApiConfig.endpoint('/api/feedback'),
+      maxRetries: ApiConfig.maxGetRetries,
+    );
+    final data = _decodeSuccessMap(response);
+    final list = data['feedback'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(FeedbackEntry.fromJson)
+        .toList();
+  }
+
+  Future<FeedbackEntry> submitFeedback({
+    required FeedbackCategory category,
+    required String title,
+    required String description,
+    String flatNumber = '',
+  }) async {
+    final response = await _sendWithRetry(
+      method: 'POST',
+      uri: ApiConfig.endpoint('/api/feedback'),
+      body: {
+        'category': category.apiValue,
+        'title': title.trim(),
+        'description': description.trim(),
+        'flatNumber': flatNumber.trim(),
+      },
+      maxRetries: 0,
+    );
+    final data = _decodeSuccessMap(response);
+    final fb = data['feedback'];
+    if (data['confirmed'] != true || fb is! Map<String, dynamic>) {
+      throw const ApiException('Database did not confirm feedback submission.');
+    }
+    return FeedbackEntry.fromJson(fb);
+  }
+
+  Future<FeedbackEntry> respondToFeedback({
+    required String id,
+    required FeedbackStatus status,
+    required String adminResponse,
+  }) async {
+    final response = await _sendWithRetry(
+      method: 'PATCH',
+      uri: ApiConfig.endpoint('/api/feedback/$id/respond'),
+      body: {
+        'status': status.apiValue,
+        'adminResponse': adminResponse.trim(),
+      },
+      maxRetries: 1,
+    );
+    final data = _decodeSuccessMap(response);
+    final fb = data['feedback'];
+    if (data['confirmed'] != true || fb is! Map<String, dynamic>) {
+      throw const ApiException('Database did not confirm feedback update.');
+    }
+    return FeedbackEntry.fromJson(fb);
   }
 
   Future<VisitorEntry> checkInVisitor(String id) async {

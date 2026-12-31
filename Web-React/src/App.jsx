@@ -49,6 +49,12 @@ export default function App() {
   const [secReportStatus, setSecReportStatus] = useState(null);
   const [securityLogs, setSecurityLogs] = useState([]);
 
+  const [fbCategory, setFbCategory] = useState('complaint');
+  const [fbTitle, setFbTitle] = useState('');
+  const [fbDesc, setFbDesc] = useState('');
+  const [fbStatusMsg, setFbStatusMsg] = useState(null);
+  const [feedbackList, setFeedbackList] = useState([]);
+
   const [acctName, setAcctName] = useState('');
   const [acctEmail, setAcctEmail] = useState('');
   const [acctPhone, setAcctPhone] = useState('');
@@ -77,13 +83,14 @@ export default function App() {
       const fromDate = overrides.fromDate !== undefined ? overrides.fromDate : historyFromDate;
       const toDate = overrides.toDate !== undefined ? overrides.toDate : historyToDate;
 
-      const [listData, summaryData, notifData] = await Promise.all([
+      const [listData, summaryData, notifData, fbData] = await Promise.all([
         visoraApi.listVisitors({ q, status, fromDate, toDate }),
         visoraApi.getDashboardSummary(),
         visoraApi.listNotifications().catch((notifErr) => {
           setNotifError(`Notification sync failed: ${notifErr.message}`);
           return { notifications: [] };
         }),
+        visoraApi.listFeedback().catch(() => ({ feedback: [] })),
       ]);
       setVisitors(listData.visitors || []);
       if (summaryData?.summary) {
@@ -91,6 +98,9 @@ export default function App() {
       }
       if (notifData?.notifications) {
         setNotifications(notifData.notifications);
+      }
+      if (fbData?.feedback) {
+        setFeedbackList(fbData.feedback);
       }
     } catch (err) {
       setError(err.message);
@@ -310,6 +320,23 @@ export default function App() {
     }
   }
 
+  async function handleFeedbackSubmit(e) {
+    e.preventDefault();
+    setFbStatusMsg(null);
+    try {
+      const res = await visoraApi.submitFeedback(
+        { category: fbCategory, title: fbTitle.trim(), description: fbDesc.trim() },
+        authSession?.token,
+      );
+      setFbStatusMsg({ ok: true, message: res.message });
+      setFbTitle('');
+      setFbDesc('');
+      await refreshVisitors();
+    } catch (err) {
+      setFbStatusMsg({ ok: false, message: err.message });
+    }
+  }
+
   async function handleResetPassword(e) {
     e.preventDefault();
     setResetStatus(null);
@@ -402,6 +429,23 @@ export default function App() {
       await refreshSecurityLogs();
     } catch (err) {
       setSecReportStatus({ ok: false, message: err.message });
+    }
+  }
+
+  async function handleFeedbackSubmit(e) {
+    e.preventDefault();
+    setFbStatusMsg(null);
+    try {
+      const res = await visoraApi.submitFeedback(
+        { category: fbCategory, title: fbTitle.trim(), description: fbDesc.trim() },
+        authSession?.token,
+      );
+      setFbStatusMsg({ ok: true, message: res.message });
+      setFbTitle('');
+      setFbDesc('');
+      await refreshVisitors();
+    } catch (err) {
+      setFbStatusMsg({ ok: false, message: err.message });
     }
   }
 
@@ -764,6 +808,73 @@ export default function App() {
                 }
               >
                 Mark Read
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Complaints &amp; Feedback ({feedbackList.length})</h3>
+        <form className="row" onSubmit={handleFeedbackSubmit} style={{ marginBottom: 12 }}>
+          <select value={fbCategory} onChange={(e) => setFbCategory(e.target.value)}>
+            <option value="complaint">Complaint</option>
+            <option value="suggestion">Suggestion</option>
+            <option value="feedback">Feedback</option>
+          </select>
+          <input
+            placeholder="Title"
+            value={fbTitle}
+            onChange={(e) => setFbTitle(e.target.value)}
+            required
+          />
+          <input
+            style={{ flex: 1, minWidth: 220 }}
+            placeholder="Description"
+            value={fbDesc}
+            onChange={(e) => setFbDesc(e.target.value)}
+            required
+          />
+          <button type="submit" className="secondary">
+            Submit
+          </button>
+        </form>
+        {fbStatusMsg && (
+          <p className={fbStatusMsg.ok ? 'status-ok' : 'status-err'}>{fbStatusMsg.message}</p>
+        )}
+        {feedbackList.slice(0, 5).map((fb) => (
+          <div
+            key={fb.id}
+            className="row"
+            style={{
+              justifyContent: 'space-between',
+              padding: '8px 0',
+              borderBottom: '1px solid var(--border)',
+            }}
+          >
+            <div>
+              <strong>
+                [{fb.category}] {fb.title}
+              </strong>{' '}
+              ({fb.status}) — {fb.description}
+              {fb.adminResponse ? ` • Admin: ${fb.adminResponse}` : ''}
+            </div>
+            {authSession?.user?.role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => {
+                  const adminResponse = window.prompt('Admin response:', fb.adminResponse || '');
+                  if (!adminResponse) return;
+                  const status =
+                    window.prompt('Status (open, in_progress, resolved, closed):', 'resolved') ||
+                    'resolved';
+                  visoraApi
+                    .respondToFeedback(fb.id, { status, adminResponse }, authSession.token)
+                    .then(() => refreshVisitors())
+                    .catch((err) => setFbStatusMsg({ ok: false, message: err.message }));
+                }}
+              >
+                Respond
               </button>
             )}
           </div>

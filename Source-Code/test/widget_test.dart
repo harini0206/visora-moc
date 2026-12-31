@@ -9,12 +9,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rainwater_calculator/app.dart';
 import 'package:rainwater_calculator/core/api_config.dart';
 import 'package:rainwater_calculator/models/app_notification.dart';
+import 'package:rainwater_calculator/models/feedback_entry.dart';
 import 'package:rainwater_calculator/models/security_models.dart';
 import 'package:rainwater_calculator/models/user_session.dart';
 import 'package:rainwater_calculator/models/visitor_entry.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
 import 'package:rainwater_calculator/screens/admin_screen.dart';
 import 'package:rainwater_calculator/screens/create_account_screen.dart';
+import 'package:rainwater_calculator/screens/feedback_screen.dart';
 import 'package:rainwater_calculator/screens/forgot_password_screen.dart';
 import 'package:rainwater_calculator/screens/login_screen.dart';
 import 'package:rainwater_calculator/screens/notifications_screen.dart';
@@ -549,5 +551,48 @@ void main() {
     await tester.drag(find.byType(ListView), const Offset(0, -500));
     await tester.pumpAndSettle();
     expect(find.textContaining('guard@visora.app'), findsAtLeastNWidgets(1));
+  });
+
+  testWidgets('FeedbackScreen allows resident submission and admin status/response updates',
+      (tester) async {
+    final provider = VisitorProvider();
+    await provider.init();
+
+    // 1. Resident submits complaint
+    provider.setPreviewRole(UserRole.resident);
+    final fb = await provider.submitFeedback(
+      category: FeedbackCategory.complaint,
+      title: 'Intercom Issue',
+      description: 'North gate intercom not ringing',
+      flatNumber: 'A-101',
+    );
+    expect(fb.status, FeedbackStatus.open);
+
+    // Resident cannot respond
+    await expectLater(
+      () => provider.respondToFeedback(
+        id: fb.id,
+        status: FeedbackStatus.resolved,
+        adminResponse: 'Self',
+      ),
+      throwsA(isA<ApiException>()),
+    );
+
+    // 2. Admin responds and updates progress
+    provider.setPreviewRole(UserRole.admin);
+    final updated = await provider.respondToFeedback(
+      id: fb.id,
+      status: FeedbackStatus.resolved,
+      adminResponse: 'Relay replaced by technician',
+    );
+    expect(updated.status, FeedbackStatus.resolved);
+
+    await tester.pumpWidget(MaterialApp(home: FeedbackScreen(provider: provider)));
+    await tester.drag(find.byType(ListView), const Offset(0, -350));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Intercom Issue'), findsOneWidget);
+    expect(find.text('Resolved'), findsOneWidget);
+    expect(find.textContaining('Relay replaced by technician'), findsOneWidget);
   });
 }
