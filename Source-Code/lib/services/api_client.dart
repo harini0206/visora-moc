@@ -1,0 +1,262 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../core/api_config.dart';
+import '../models/visitor_entry.dart';
+
+class ApiException implements Exception {
+  const ApiException(this.message, {this.statusCode, this.isRetryable = false});
+
+  final String message;
+  final int? statusCode;
+  final bool isRetryable;
+
+  @override
+  String toString() => message;
+}
+
+class BackendHealthResult {
+  const BackendHealthResult({
+    required this.ok,
+    required this.message,
+    this.statusCode,
+    this.databaseConnected = false,
+    this.latencyMs,
+  });
+
+  final bool ok;
+  final String message;
+  final int? statusCode;
+  final bool databaseConnected;
+  final int? latencyMs;
+}
+
+class VisoraApiClient {
+  VisoraApiClient({http.Client? httpClient}) : _client = httpClient ?? http.Client();
+
+  final http.Client _client;
+
+  Future<BackendHealthResult> testConnection() async {
+    final sw = Stopwatch()..start();
+    try {
+      final response = await _sendWithRetry(
+        method: 'GET',
+        uri: ApiConfig.endpoint('/health'),
+        maxRetries: 1,
+      );
+      sw.stop();
+      final body = _tryDecodeMap(response.body);
+      final db = body?['database'] as Map<String, dynamic>?;
+      final dbConnected = db?['connected'] == true;
+
+      if (response.statusCode == 200 && dbConnected) {
+        return BackendHealthResult(
+          ok: true,
+          statusCode: 200,
+          databaseConnected: true,
+          latencyMs: sw.elapsedMilliseconds,
+          message: 'Backend & MongoDB connected (${sw.elapsedMilliseconds} ms)',
+        );
+      }
+
+      final errMsg = body?['error'] as String? ?? 'Backend returned status ${response.statusCode}';
+      return BackendHealthResult(
+        ok: false,
+        statusCode: response.statusCode,
+        databaseConnected: dbConnected,
+        latencyMs: sw.elapsedMilliseconds,
+        message: errMsg,
+      );
+    } on ApiException catch (e) {
+      sw.stop();
+      return BackendHealthResult(
+        ok: false,
+        statusCode: e.statusCode,
+        message: e.message,
+      );
+    }
+  }
+
+  Future<List<VisitorEntry>> fetchVisitors({String? status, String? query}) async {
+    final params = <String, String>{};
+    if (status != null && status.isNotEmpty) params['status'] = status;
+    if (query != null && query.trim().isNotEmpty) params['q'] = query.trim();
+
+    final response = await _sendWithRetry(
+      method: 'GET',
+      uri: ApiConfig.endpoint('/api/visitors', params),
+      maxRetries: ApiConfig.maxGetRetries,
+    );
+
+    final data = _decodeSuccessMap(response);
+    final list = data['visitors'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(VisitorEntry.fromJson)
+        .toList();
+  }
+
+  Future<VisitorEntry> createVisitor({
+    required String visitorName,
+    required String phone,
+    required String flatNumber,
+    required VisitorPurpose purpose,
+    required bool checkInNow,
+    String vehicleNumber = '',
+  }) async {
+    final response = await _sendWithRetry(
+      method: 'POST',
+      uri: ApiConfig.endpoint('/api/visitors'),
+      body: {
+        'visitorName': visitorName,
+        'phone': phone,
+        'flatNumber': flatNumber,
+        'purpose': purpose.name,
+        'checkInNow': checkInNow,
+        'vehicleNumber': vehicleNumber,
+      },
+      maxRetries: 0, // Do not retry non-idempotent POST
+    );
+
+    final data = _decodeSuccessMap(response);
+    return VisitorEntry.fromJson(data['visitor'] as Map<String, dynamic>);
+  }
+
+  Future<VisitorEntry> checkInVisitor(String id) async {
+    final response = await _sendWithRetry(
+      method: 'PATCH',
+      uri: ApiConfig.endpoint('/api/visitors/$id/check-in'),
+      maxRetries: 1,
+    );
+    final data = _decodeSuccessMap(response);
+    return VisitorEntry.fromJson(data['visitor'] as Map<String, dynamic>);
+  }
+
+  Future<VisitorEntry> checkOutVisitor(String id) async {
+    final response = await _sendWithRetry(
+      method: 'PATCH',
+      uri: ApiConfig.endpoint('/api/visitors/$id/check-out'),
+      maxRetries: 1,
+    );
+    final data = _decodeSuccessMap(response);
+    return VisitorEntry.fromJson(data['visitor'] as Map<String, dynamic>);
+  }
+
+  Future<void> deleteVisitor(String id) async {
+    final response = await _sendWithRetry(
+      method: 'DELETE',
+      uri: ApiConfig.endpoint('/api/visitors/$id'),
+      maxRetries: 1,
+    );
+    _decodeSuccessMap(response);
+  }
+
+  Future<http.Response> _sendWithRetry({
+    required String method,
+    required Uri uri,
+    Map<String, dynamic>? body,
+    required int maxRetries,
+  }) async {
+    int attempt = 0;
+    while (true) {
+      try {
+        final response = await _executeOnce(method: method, uri: uri, body: body)
+            .timeout(ApiConfig.requestTimeout);
+
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          return response;
+        }
+
+        final retryable = response.statusCode == 503 || response.statusCode >= 500;
+        if (retryable && attempt < maxRetries) {
+          attempt += 1;
+          await Future<void>.delayed(Duration(milliseconds: 300 * attempt));
+          continue;
+        }
+
+        throw ApiException(
+          _readableHttpError(response),
+          statusCode: response.statusCode,
+          isRetryable: retryable,
+        );
+      } on TimeoutException {
+        if (attempt < maxRetries) {
+          attempt += 1;
+          await Future<void>.delayed(Duration(milliseconds: 300 * attempt));
+          continue;
+        }
+        throw const ApiException(
+          'Request timed out. Check that the backend server is running and reachable.',
+          isRetryable: true,
+        );
+      } on ApiException {
+        rethrow;
+      } on http.ClientException {
+        if (attempt < maxRetries) {
+          attempt += 1;
+          await Future<void>.delayed(Duration(milliseconds: 300 * attempt));
+          continue;
+        }
+        throw const ApiException(
+          'Cannot reach the backend server. Verify the configured API URL and network.',
+          isRetryable: true,
+        );
+      } catch (_) {
+        throw const ApiException('Unexpected network error while contacting the backend.');
+      }
+    }
+  }
+
+  Future<http.Response> _executeOnce({
+    required String method,
+    required Uri uri,
+    Map<String, dynamic>? body,
+  }) {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    return switch (method) {
+      'GET' => _client.get(uri, headers: headers),
+      'POST' => _client.post(uri, headers: headers, body: jsonEncode(body ?? {})),
+      'PATCH' => _client.patch(uri, headers: headers, body: jsonEncode(body ?? {})),
+      'DELETE' => _client.delete(uri, headers: headers),
+      _ => throw ApiException('Unsupported HTTP method: $method'),
+    };
+  }
+
+  Map<String, dynamic> _decodeSuccessMap(http.Response response) {
+    final decoded = _tryDecodeMap(response.body);
+    if (decoded == null) {
+      throw const ApiException('Received an invalid response format from the server.');
+    }
+    return decoded;
+  }
+
+  Map<String, dynamic>? _tryDecodeMap(String raw) {
+    if (raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _readableHttpError(http.Response response) {
+    final body = _tryDecodeMap(response.body);
+    final serverMessage = body?['error'] as String?;
+    if (serverMessage != null && serverMessage.trim().isNotEmpty) {
+      return serverMessage;
+    }
+    return switch (response.statusCode) {
+      400 => 'Invalid request data. Please check your inputs.',
+      404 => 'Requested visitor record or endpoint was not found.',
+      503 => 'Backend database is currently disconnected (503).',
+      _ => 'Server error (${response.statusCode}). Please try again.',
+    };
+  }
+
+  void dispose() {
+    _client.close();
+  }
+}

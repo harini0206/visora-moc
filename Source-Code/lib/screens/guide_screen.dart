@@ -1,14 +1,53 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/api_config.dart';
+import '../providers/visitor_provider.dart';
 import '../theme/app_theme.dart';
 
-class GuideScreen extends StatelessWidget {
-  const GuideScreen({super.key});
+class GuideScreen extends StatefulWidget {
+  const GuideScreen({super.key, this.provider});
+
+  final VisitorProvider? provider;
+
+  @override
+  State<GuideScreen> createState() => _GuideScreenState();
+}
+
+class _GuideScreenState extends State<GuideScreen> {
+  late final TextEditingController _urlController;
+
+  @override
+  void initState() {
+    super.initState();
+    _urlController = TextEditingController(text: ApiConfig.baseUrl);
+  }
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveAndTest() async {
+    final provider = widget.provider;
+    if (provider == null) return;
+    try {
+      await provider.updateBackendUrl(_urlController.text);
+      await provider.testBackendConnection();
+    } on ArgumentError catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message.toString())),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final provider = widget.provider;
+    final health = provider?.lastHealthResult;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
@@ -19,13 +58,74 @@ class GuideScreen extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          'Quick gate contacts, residential blocks, and security guidelines.',
+          'Quick gate contacts, residential blocks, and backend connection settings.',
           style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
         ),
-        const SizedBox(height: 18),
-        _DirectorySection(
+        if (provider != null) ...[
+          const SizedBox(height: 18),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Backend API Connection',
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Centralized configurable URL (no hardcoded IP addresses).',
+                    style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _urlController,
+                    decoration: const InputDecoration(
+                      labelText: 'Backend Base URL',
+                      hintText: 'http://localhost:4000',
+                      prefixIcon: Icon(Icons.link),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      FilledButton.icon(
+                        onPressed: provider.isTestingConnection ? null : _saveAndTest,
+                        icon: const Icon(Icons.wifi_tethering),
+                        label: Text(
+                          provider.isTestingConnection ? 'Testing...' : 'Test Connection',
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (health != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: (health.ok ? Colors.green : colors.error).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        health.message,
+                        style: TextStyle(
+                          color: health.ok ? Colors.green.shade800 : colors.error,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        const _DirectorySection(
           title: 'Security & Support Contacts',
-          items: const [
+          items: [
             _DirectoryItem(
               icon: Icons.security,
               title: 'Main Gate Security Desk',
@@ -44,9 +144,9 @@ class GuideScreen extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 16),
-        _DirectorySection(
+        const _DirectorySection(
           title: 'Neighbourhood Blocks',
-          items: const [
+          items: [
             _DirectoryItem(
               icon: Icons.home_work_outlined,
               title: 'Block A (Flats A-101 to A-408)',

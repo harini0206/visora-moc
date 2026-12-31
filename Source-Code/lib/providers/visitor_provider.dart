@@ -2,20 +2,35 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/api_config.dart';
 import '../models/visitor_entry.dart';
+import '../services/api_client.dart';
 import '../services/visitor_storage_service.dart';
 
 class VisitorProvider extends ChangeNotifier {
-  VisitorProvider({VisitorStorageService? storage})
-      : _storage = storage ?? VisitorStorageService();
+  VisitorProvider({
+    VisitorStorageService? storage,
+    VisoraApiClient? apiClient,
+    this.useRemoteBackend = false,
+  })  : _storage = storage ?? VisitorStorageService(),
+        _apiClient = apiClient ?? VisoraApiClient();
 
   final VisitorStorageService _storage;
+  final VisoraApiClient _apiClient;
+  final bool useRemoteBackend;
+
   final List<VisitorEntry> _visitors = [];
   bool _isLoading = true;
+  bool _isTestingConnection = false;
+  String? _lastError;
+  BackendHealthResult? _lastHealthResult;
   String _searchQuery = '';
   VisitorStatus? _statusFilter;
 
   bool get isLoading => _isLoading;
+  bool get isTestingConnection => _isTestingConnection;
+  String? get lastError => _lastError;
+  BackendHealthResult? get lastHealthResult => _lastHealthResult;
   String get searchQuery => _searchQuery;
   VisitorStatus? get statusFilter => _statusFilter;
 
@@ -47,12 +62,53 @@ class VisitorProvider extends ChangeNotifier {
 
   Future<void> init() async {
     _isLoading = true;
+    _lastError = null;
     notifyListeners();
+
+    await ApiConfig.loadSavedBaseUrl();
+
+    if (useRemoteBackend) {
+      try {
+        final remote = await _apiClient.fetchVisitors();
+        _visitors
+          ..clear()
+          ..addAll(remote);
+        await _storage.saveVisitors(_visitors);
+        _isLoading = false;
+        notifyListeners();
+        return;
+      } on ApiException catch (e) {
+        _lastError = e.message;
+      }
+    }
+
     final loaded = await _storage.loadVisitors();
     _visitors
       ..clear()
       ..addAll(loaded);
     _isLoading = false;
+    notifyListeners();
+  }
+
+  Future<BackendHealthResult> testBackendConnection() async {
+    _isTestingConnection = true;
+    _lastError = null;
+    notifyListeners();
+
+    final result = await _apiClient.testConnection();
+    _lastHealthResult = result;
+    if (!result.ok) {
+      _lastError = result.message;
+    }
+    _isTestingConnection = false;
+    notifyListeners();
+    return result;
+  }
+
+  Future<void> updateBackendUrl(String url) async {
+    await ApiConfig.setBaseUrl(url);
+    _lastHealthResult = null;
+    _lastError = null;
     notifyListeners();
   }
 
@@ -74,6 +130,29 @@ class VisitorProvider extends ChangeNotifier {
     required bool checkInNow,
     String vehicleNumber = '',
   }) async {
+    _lastError = null;
+
+    if (useRemoteBackend) {
+      try {
+        final created = await _apiClient.createVisitor(
+          visitorName: visitorName,
+          phone: phone,
+          flatNumber: flatNumber,
+          purpose: purpose,
+          checkInNow: checkInNow,
+          vehicleNumber: vehicleNumber,
+        );
+        _visitors.insert(0, created);
+        notifyListeners();
+        await _storage.saveVisitors(_visitors);
+        return created;
+      } on ApiException catch (e) {
+        _lastError = e.message;
+        notifyListeners();
+        rethrow;
+      }
+    }
+
     final now = DateTime.now();
     final code = 1000 + Random().nextInt(9000);
     final entry = VisitorEntry(
@@ -96,6 +175,22 @@ class VisitorProvider extends ChangeNotifier {
   }
 
   Future<void> checkInVisitor(String id) async {
+    _lastError = null;
+    if (useRemoteBackend) {
+      try {
+        final updated = await _apiClient.checkInVisitor(id);
+        final index = _visitors.indexWhere((v) => v.id == id);
+        if (index != -1) _visitors[index] = updated;
+        notifyListeners();
+        await _storage.saveVisitors(_visitors);
+        return;
+      } on ApiException catch (e) {
+        _lastError = e.message;
+        notifyListeners();
+        rethrow;
+      }
+    }
+
     final index = _visitors.indexWhere((v) => v.id == id);
     if (index == -1) return;
     _visitors[index] = _visitors[index].copyWith(
@@ -107,6 +202,22 @@ class VisitorProvider extends ChangeNotifier {
   }
 
   Future<void> checkOutVisitor(String id) async {
+    _lastError = null;
+    if (useRemoteBackend) {
+      try {
+        final updated = await _apiClient.checkOutVisitor(id);
+        final index = _visitors.indexWhere((v) => v.id == id);
+        if (index != -1) _visitors[index] = updated;
+        notifyListeners();
+        await _storage.saveVisitors(_visitors);
+        return;
+      } on ApiException catch (e) {
+        _lastError = e.message;
+        notifyListeners();
+        rethrow;
+      }
+    }
+
     final index = _visitors.indexWhere((v) => v.id == id);
     if (index == -1) return;
     _visitors[index] = _visitors[index].copyWith(
@@ -118,8 +229,25 @@ class VisitorProvider extends ChangeNotifier {
   }
 
   Future<void> deleteVisitor(String id) async {
+    _lastError = null;
+    if (useRemoteBackend) {
+      try {
+        await _apiClient.deleteVisitor(id);
+      } on ApiException catch (e) {
+        _lastError = e.message;
+        notifyListeners();
+        rethrow;
+      }
+    }
+
     _visitors.removeWhere((v) => v.id == id);
     notifyListeners();
     await _storage.saveVisitors(_visitors);
+  }
+
+  @override
+  void dispose() {
+    _apiClient.dispose();
+    super.dispose();
   }
 }

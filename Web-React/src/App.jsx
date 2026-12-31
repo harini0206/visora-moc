@@ -1,0 +1,171 @@
+import { useEffect, useState } from 'react';
+
+import { getBaseUrl, setBaseUrl } from './config/apiConfig.js';
+import { visoraApi } from './services/apiClient.js';
+
+export default function App() {
+  const [baseUrlInput, setBaseUrlInput] = useState(() => getBaseUrl());
+  const [health, setHealth] = useState(null);
+  const [visitors, setVisitors] = useState([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const [visitorName, setVisitorName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [flatNumber, setFlatNumber] = useState('');
+  const [purpose, setPurpose] = useState('guest');
+
+  async function refreshVisitors() {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await visoraApi.listVisitors();
+      setVisitors(data.visitors || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleTestConnection() {
+    setError('');
+    try {
+      setBaseUrl(baseUrlInput);
+      const result = await visoraApi.testConnection();
+      setHealth(result);
+      if (result.ok) {
+        await refreshVisitors();
+      }
+    } catch (err) {
+      setHealth({ ok: false, message: err.message });
+    }
+  }
+
+  async function handleCreateVisitor(e) {
+    e.preventDefault();
+    setError('');
+    try {
+      await visoraApi.createVisitor({
+        visitorName,
+        phone,
+        flatNumber,
+        purpose,
+        checkInNow: true,
+      });
+      setVisitorName('');
+      setPhone('');
+      setFlatNumber('');
+      await refreshVisitors();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  useEffect(() => {
+    handleTestConnection();
+  }, []);
+
+  return (
+    <div className="container">
+      <div className="hero">
+        <h1 style={{ margin: '0 0 6px' }}>Visora Neighbourhood</h1>
+        <p style={{ margin: 0, opacity: 0.9 }}>
+          Smart Gate &amp; Visitor Management — Blue, Purple &amp; White Web Portal
+        </p>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Backend API Connection</h3>
+        <div className="row">
+          <input
+            style={{ flex: 1, minWidth: 240 }}
+            value={baseUrlInput}
+            onChange={(e) => setBaseUrlInput(e.target.value)}
+            placeholder="http://localhost:4000"
+          />
+          <button type="button" onClick={handleTestConnection}>
+            Test Connection
+          </button>
+          <button type="button" className="secondary" onClick={refreshVisitors}>
+            Refresh Log
+          </button>
+        </div>
+        {health && (
+          <p className={health.ok ? 'status-ok' : 'status-err'} style={{ marginBottom: 0 }}>
+            {health.message}
+          </p>
+        )}
+        {error && <p className="status-err">{error}</p>}
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Register Visitor</h3>
+        <form className="row" onSubmit={handleCreateVisitor}>
+          <input
+            placeholder="Visitor Name"
+            value={visitorName}
+            onChange={(e) => setVisitorName(e.target.value)}
+            required
+          />
+          <input
+            placeholder="Phone"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            required
+          />
+          <input
+            placeholder="Flat (e.g. A-204)"
+            value={flatNumber}
+            onChange={(e) => setFlatNumber(e.target.value)}
+            required
+          />
+          <select value={purpose} onChange={(e) => setPurpose(e.target.value)}>
+            <option value="guest">Guest</option>
+            <option value="delivery">Delivery</option>
+            <option value="service">Service</option>
+            <option value="cab">Cab</option>
+          </select>
+          <button type="submit">Generate Gate Pass</button>
+        </form>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>
+          Visitor Log ({visitors.length}) {loading ? '• Loading...' : ''}
+        </h3>
+        {visitors.map((v) => (
+          <div
+            key={v.id}
+            className="row"
+            style={{
+              justifyContent: 'space-between',
+              padding: '10px 0',
+              borderBottom: '1px solid var(--border)',
+            }}
+          >
+            <div>
+              <strong>{v.visitorName}</strong> — Flat {v.flatNumber} ({v.passCode}) •{' '}
+              <span>{v.status}</span>
+            </div>
+            <div className="row">
+              {v.status === 'expected' && (
+                <button type="button" onClick={() => visoraApi.checkInVisitor(v.id).then(refreshVisitors)}>
+                  Check In
+                </button>
+              )}
+              {v.status === 'checkedIn' && (
+                <button type="button" className="secondary" onClick={() => visoraApi.checkOutVisitor(v.id).then(refreshVisitors)}>
+                  Check Out
+                </button>
+              )}
+              <button type="button" className="danger" onClick={() => visoraApi.deleteVisitor(v.id).then(refreshVisitors)}>
+                Delete
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -70,7 +70,7 @@ class _VisoraAppState extends State<VisoraApp> {
               onRegistered: () => setState(() => _selectedIndex = 2),
             ),
             HistoryScreen(provider: _provider),
-            const GuideScreen(),
+            GuideScreen(provider: _provider),
           ];
 
           return LayoutBuilder(

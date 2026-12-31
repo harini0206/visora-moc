@@ -1,9 +1,15 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:rainwater_calculator/app.dart';
+import 'package:rainwater_calculator/core/api_config.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
+import 'package:rainwater_calculator/services/api_client.dart';
 
 void main() {
   setUp(() {
@@ -46,5 +52,32 @@ void main() {
 
     expect(find.text('Visitor Log'), findsOneWidget);
     expect(find.text('Meera Krishnan'), findsOneWidget);
+  });
+
+  test('ApiConfig validates URLs without hardcoded IP addresses', () async {
+    expect(ApiConfig.isValidBaseUrl('http://localhost:4000'), isTrue);
+    expect(ApiConfig.isValidBaseUrl('https://api.visora.app'), isTrue);
+    expect(ApiConfig.isValidBaseUrl('not-a-url'), isFalse);
+
+    await ApiConfig.setBaseUrl('http://localhost:4000/');
+    expect(ApiConfig.baseUrl, 'http://localhost:4000');
+  });
+
+  test('VisoraApiClient reports 503 database disconnected clearly after safe retry', () async {
+    var calls = 0;
+    final mockClient = MockClient((request) async {
+      calls += 1;
+      return http.Response(
+        jsonEncode({'status': 'degraded', 'error': 'Database is disconnected'}),
+        503,
+      );
+    });
+
+    final api = VisoraApiClient(httpClient: mockClient);
+    final result = await api.testConnection();
+    expect(result.ok, isFalse);
+    expect(result.statusCode, 503);
+    expect(result.message, contains('Database is disconnected'));
+    expect(calls, 2); // 1 initial + 1 retry
   });
 }

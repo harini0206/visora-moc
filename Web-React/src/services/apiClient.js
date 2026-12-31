@@ -1,0 +1,154 @@
+import {
+  MAX_GET_RETRIES,
+  REQUEST_TIMEOUT_MS,
+  buildApiUrl,
+} from '../config/apiConfig.js';
+
+export class ApiError extends Error {
+  constructor(message, { statusCode = null, retryable = false } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.statusCode = statusCode;
+    this.retryable = retryable;
+  }
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function parseErrorMessage(response) {
+  try {
+    const data = await response.json();
+    if (data?.error) return data.error;
+  } catch {
+    // Fallback to status map
+  }
+  if (response.status === 400) return 'Invalid request data. Please check your inputs.';
+  if (response.status === 404) return 'Requested visitor record or route was not found.';
+  if (response.status === 503) return 'Backend database is disconnected (503).';
+  return `Server returned an unexpected error (${response.status}).`;
+}
+
+export async function requestWithRetry(
+  path,
+  {
+    method = 'GET',
+    body,
+    query,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+    maxRetries = method === 'GET' ? MAX_GET_RETRIES : 0,
+    fetchImpl = globalThis.fetch,
+  } = {},
+) {
+  const url = buildApiUrl(path, query);
+  let attempt = 0;
+
+  while (true) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetchImpl(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (response.ok) {
+        return await response.json();
+      }
+
+      const retryable = response.status === 503 || response.status >= 500;
+      if (retryable && attempt < maxRetries) {
+        attempt += 1;
+        await delay(300 * attempt);
+        continue;
+      }
+
+      const message = await parseErrorMessage(response);
+      throw new ApiError(message, { statusCode: response.status, retryable });
+    } catch (err) {
+      clearTimeout(timer);
+
+      if (err instanceof ApiError) {
+        throw err;
+      }
+
+      const isTimeout = err?.name === 'AbortError';
+      if (attempt < maxRetries) {
+        attempt += 1;
+        await delay(300 * attempt);
+        continue;
+      }
+
+      if (isTimeout) {
+        throw new ApiError(
+          `Request timed out after ${timeoutMs} ms. Ensure the backend server is running.`,
+          { retryable: true },
+        );
+      }
+
+      throw new ApiError(
+        'Cannot reach the backend server. Check the configured Base URL and network connection.',
+        { retryable: true },
+      );
+    }
+  }
+}
+
+export async function testBackendConnection(options = {}) {
+  const started = Date.now();
+  try {
+    const data = await requestWithRetry('/health', {
+      method: 'GET',
+      maxRetries: 1,
+      ...options,
+    });
+    const latencyMs = Date.now() - started;
+    const dbConnected = data?.database?.connected === true;
+    return {
+      ok: data?.status === 'ok' && dbConnected,
+      latencyMs,
+      databaseConnected: dbConnected,
+      message: dbConnected
+        ? `Backend & MongoDB connected (${latencyMs} ms)`
+        : 'Backend responded, but MongoDB is disconnected.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: null,
+      databaseConnected: false,
+      message: err.message || 'Connection test failed.',
+    };
+  }
+}
+
+export const visoraApi = {
+  testConnection: testBackendConnection,
+  listVisitors: (query = {}, options = {}) =>
+    requestWithRetry('/api/visitors', { method: 'GET', query, ...options }),
+  createVisitor: (payload, options = {}) =>
+    requestWithRetry('/api/visitors', { method: 'POST', body: payload, maxRetries: 0, ...options }),
+  checkInVisitor: (id, options = {}) =>
+    requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/check-in`, {
+      method: 'PATCH',
+      maxRetries: 1,
+      ...options,
+    }),
+  checkOutVisitor: (id, options = {}) =>
+    requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/check-out`, {
+      method: 'PATCH',
+      maxRetries: 1,
+      ...options,
+    }),
+  deleteVisitor: (id, options = {}) =>
+    requestWithRetry(`/api/visitors/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      maxRetries: 1,
+      ...options,
+    }),
+};
