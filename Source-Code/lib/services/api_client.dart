@@ -139,26 +139,36 @@ class VisoraApiClient {
     required String visitorName,
     required String phone,
     required String flatNumber,
+    required String residentName,
     required VisitorPurpose purpose,
     required bool checkInNow,
+    required DateTime entryDate,
     String vehicleNumber = '',
+    String notes = '',
   }) async {
     final response = await _sendWithRetry(
       method: 'POST',
       uri: ApiConfig.endpoint('/api/visitors'),
       body: {
-        'visitorName': visitorName,
-        'phone': phone,
-        'flatNumber': flatNumber,
+        'visitorName': visitorName.trim(),
+        'phone': phone.trim(),
+        'flatNumber': flatNumber.trim(),
+        'residentName': residentName.trim(),
         'purpose': purpose.name,
         'checkInNow': checkInNow,
-        'vehicleNumber': vehicleNumber,
+        'entryDate': entryDate.toIso8601String(),
+        'vehicleNumber': vehicleNumber.trim(),
+        'notes': notes.trim(),
       },
       maxRetries: 0, // Do not retry non-idempotent POST
     );
 
     final data = _decodeSuccessMap(response);
-    return VisitorEntry.fromJson(data['visitor'] as Map<String, dynamic>);
+    final visitor = data['visitor'];
+    if (data['confirmed'] != true || visitor is! Map<String, dynamic> || visitor['id'] == null) {
+      throw const ApiException('Database did not confirm visitor record creation.');
+    }
+    return VisitorEntry.fromJson(visitor);
   }
 
   Future<VisitorEntry> checkInVisitor(String id) async {

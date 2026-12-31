@@ -50,9 +50,11 @@ void main() {
 
     await tester.enterText(find.widgetWithText(TextFormField, 'Visitor Name'), 'Meera Krishnan');
     await tester.enterText(find.widgetWithText(TextFormField, 'Phone Number'), '9876501234');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Resident Name'), 'Harini S');
     await tester.enterText(find.widgetWithText(TextFormField, 'Flat / Villa No.'), 'B-401');
 
-    await tester.ensureVisible(find.text('Generate Gate Pass'));
+    await tester.drag(find.byType(ListView), const Offset(0, -350));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Generate Gate Pass'));
     await tester.pumpAndSettle();
 

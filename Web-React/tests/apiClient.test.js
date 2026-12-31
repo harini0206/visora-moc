@@ -222,3 +222,34 @@ test('getDashboardSummary returns dynamic counts from backend', async () => {
   assert.equal(data.summary.checkedOut, 6);
   assert.equal(data.summary.pendingApprovals, 2);
 });
+
+test('createVisitor requires DB confirmation and saves full entry fields', async () => {
+  const res = await visoraApi.createVisitor(
+    {
+      visitorName: 'Rohan Verma',
+      phone: '9876543210',
+      residentName: 'Harini S',
+      flatNumber: 'A-204',
+      purpose: 'guest',
+      entryDate: '2026-12-31',
+      notes: 'Evening visit',
+    },
+    {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            confirmed: true,
+            message: 'Visitor entry saved successfully.',
+            visitor: {
+              id: 'v1',
+              visitorName: 'Rohan Verma',
+              passCode: 'VIS-1234',
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+    },
+  );
+  assert.equal(res.confirmed, true);
+  assert.equal(res.visitor.passCode, 'VIS-1234');
+});

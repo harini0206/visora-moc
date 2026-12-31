@@ -18,8 +18,12 @@ export default function App() {
 
   const [visitorName, setVisitorName] = useState('');
   const [phone, setPhone] = useState('');
+  const [residentName, setResidentName] = useState('');
   const [flatNumber, setFlatNumber] = useState('');
   const [purpose, setPurpose] = useState('guest');
+  const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [visitorNotes, setVisitorNotes] = useState('');
+  const [visitorStatusMsg, setVisitorStatusMsg] = useState(null);
 
   const [acctName, setAcctName] = useState('');
   const [acctEmail, setAcctEmail] = useState('');
@@ -76,20 +80,48 @@ export default function App() {
   async function handleCreateVisitor(e) {
     e.preventDefault();
     setError('');
+    setVisitorStatusMsg(null);
+
+    const digits = phone.replace(/[\s\-()+]/g, '');
+    if (visitorName.trim().length < 2) {
+      setVisitorStatusMsg({ ok: false, message: 'Visitor name must be at least 2 characters.' });
+      return;
+    }
+    if (!/^\d{10,15}$/.test(digits)) {
+      setVisitorStatusMsg({ ok: false, message: 'Phone number must be 10 to 15 digits.' });
+      return;
+    }
+    if (residentName.trim().length < 2 || !flatNumber.trim()) {
+      setVisitorStatusMsg({ ok: false, message: 'Enter resident name and flat number.' });
+      return;
+    }
+
     try {
-      await visoraApi.createVisitor({
-        visitorName,
-        phone,
-        flatNumber,
-        purpose,
-        checkInNow: true,
+      const res = await visoraApi.createVisitor(
+        {
+          visitorName: visitorName.trim(),
+          phone: phone.trim(),
+          residentName: residentName.trim(),
+          flatNumber: flatNumber.trim(),
+          purpose,
+          entryDate,
+          notes: visitorNotes.trim(),
+          checkInNow: authSession?.user?.role === 'security_guard' || authSession?.user?.role === 'admin',
+        },
+        { token: authSession?.token },
+      );
+      setVisitorStatusMsg({
+        ok: true,
+        message: `${res.message || 'Visitor entry saved.'} (${res.visitor.passCode})`,
       });
       setVisitorName('');
       setPhone('');
+      setResidentName('');
       setFlatNumber('');
+      setVisitorNotes('');
       await refreshVisitors();
     } catch (err) {
-      setError(err.message);
+      setVisitorStatusMsg({ ok: false, message: err.message });
     }
   }
 
@@ -378,12 +410,20 @@ export default function App() {
             placeholder="Visitor Name"
             value={visitorName}
             onChange={(e) => setVisitorName(e.target.value)}
+            minLength={2}
             required
           />
           <input
-            placeholder="Phone"
+            placeholder="Phone Number (10-15 digits)"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
+            required
+          />
+          <input
+            placeholder="Resident Name"
+            value={residentName}
+            onChange={(e) => setResidentName(e.target.value)}
+            minLength={2}
             required
           />
           <input
@@ -398,8 +438,24 @@ export default function App() {
             <option value="service">Service</option>
             <option value="cab">Cab</option>
           </select>
+          <input
+            type="date"
+            value={entryDate}
+            onChange={(e) => setEntryDate(e.target.value)}
+            required
+          />
+          <input
+            placeholder="Entry Notes (Optional)"
+            value={visitorNotes}
+            onChange={(e) => setVisitorNotes(e.target.value)}
+          />
           <button type="submit">Generate Gate Pass</button>
         </form>
+        {visitorStatusMsg && (
+          <p className={visitorStatusMsg.ok ? 'status-ok' : 'status-err'} style={{ marginBottom: 0 }}>
+            {visitorStatusMsg.message}
+          </p>
+        )}
       </div>
 
       <div className="card">

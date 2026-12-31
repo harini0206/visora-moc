@@ -139,8 +139,18 @@ export const visoraApi = {
     requestWithRetry('/api/dashboard/summary', { method: 'GET', ...options }),
   listVisitors: (query = {}, options = {}) =>
     requestWithRetry('/api/visitors', { method: 'GET', query, ...options }),
-  createVisitor: (payload, options = {}) =>
-    requestWithRetry('/api/visitors', { method: 'POST', body: payload, maxRetries: 0, ...options }),
+  createVisitor: async (payload, options = {}) => {
+    const data = await requestWithRetry('/api/visitors', {
+      method: 'POST',
+      body: payload,
+      maxRetries: 0,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.visitor?.id) {
+      throw new ApiError('Database did not confirm visitor entry creation.');
+    }
+    return data;
+  },
   checkInVisitor: (id, options = {}) =>
     requestWithRetry(`/api/visitors/${encodeURIComponent(id)}/check-in`, {
       method: 'PATCH',

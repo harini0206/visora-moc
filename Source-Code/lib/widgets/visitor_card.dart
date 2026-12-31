@@ -53,7 +53,9 @@ class VisitorCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Flat ${entry.flatNumber} • ${entry.purpose.label} • ${entry.phone}',
+                        entry.residentName.isNotEmpty
+                            ? 'Flat ${entry.flatNumber} (${entry.residentName}) • ${entry.purpose.label} • ${entry.phone}'
+                            : 'Flat ${entry.flatNumber} • ${entry.purpose.label} • ${entry.phone}',
                         style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
                       ),
                     ],

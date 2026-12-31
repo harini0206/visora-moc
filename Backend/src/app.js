@@ -288,7 +288,16 @@ export function createRequestHandler({
           );
         }
         const created = await store.create(body);
-        return sendJson(res, 201, { visitor: created }, corsOrigin);
+        return sendJson(
+          res,
+          201,
+          {
+            confirmed: true,
+            message: 'Visitor entry saved successfully.',
+            visitor: created,
+          },
+          corsOrigin,
+        );
       }
 
       // Single visitor routes: /api/visitors/:id

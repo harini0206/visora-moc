@@ -213,13 +213,20 @@ test('handles disconnect -> reconnect safely and executes visitor CRUD when conn
         visitorName: 'Meera Krishnan',
         phone: '9876501234',
         flatNumber: 'B-401',
+        residentName: 'Harini S',
         purpose: 'guest',
+        entryDate: '2026-12-31T10:00:00.000Z',
+        notes: 'Family visit',
         checkInNow: false,
       }),
     });
     assert.equal(createRes.status, 201);
-    const { visitor } = await createRes.json();
+    const createJson = await createRes.json();
+    assert.equal(createJson.confirmed, true);
+    const { visitor } = createJson;
     assert.equal(visitor.status, 'expected');
+    assert.equal(visitor.residentName, 'Harini S');
+    assert.equal(visitor.notes, 'Family visit');
 
     // Create admin user and sign in for protected visitor CRUD
     await fetch(`${baseUrl}/api/auth/register`, {
@@ -642,6 +649,8 @@ test('enforces role-based permissions for resident, security_guard, and admin', 
         visitorName: 'Guest One',
         phone: '9876543210',
         flatNumber: 'A-101',
+        residentName: 'Res One',
+        purpose: 'guest',
         checkInNow: false,
       }),
     });
@@ -752,6 +761,8 @@ test('dashboard summary loads real DB counts and updates automatically after cha
         visitorName: 'Pending Guest',
         phone: '9876543210',
         flatNumber: 'A-101',
+        residentName: 'Res One',
+        purpose: 'guest',
         checkInNow: false,
       }),
     });
@@ -764,6 +775,8 @@ test('dashboard summary loads real DB counts and updates automatically after cha
         visitorName: 'Inside Guest',
         phone: '9876543211',
         flatNumber: 'B-202',
+        residentName: 'Res Two',
+        purpose: 'delivery',
         checkInNow: true,
       }),
     });

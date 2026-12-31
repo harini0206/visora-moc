@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/visitor_entry.dart';
 import '../providers/visitor_provider.dart';
+import '../services/api_client.dart';
 import '../theme/app_theme.dart';
 
 class RegisterVisitorScreen extends StatefulWidget {
@@ -22,46 +23,99 @@ class _RegisterVisitorScreenState extends State<RegisterVisitorScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
+  final _residentNameController = TextEditingController();
   final _flatController = TextEditingController();
   final _vehicleController = TextEditingController();
+  final _notesController = TextEditingController();
 
   VisitorPurpose _purpose = VisitorPurpose.guest;
+  DateTime _entryDate = DateTime.now();
   bool _checkInNow = true;
+  bool _isSubmitting = false;
+  String? _errorMessage;
 
   @override
   void dispose() {
     _nameController.dispose();
     _phoneController.dispose();
+    _residentNameController.dispose();
     _flatController.dispose();
     _vehicleController.dispose();
+    _notesController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickEntryDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _entryDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _entryDate = DateTime(
+          picked.year,
+          picked.month,
+          picked.day,
+          _entryDate.hour,
+          _entryDate.minute,
+        );
+      });
+    }
+  }
+
+  String _formatEntryDate(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
   }
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    final entry = await widget.provider.addVisitor(
-      visitorName: _nameController.text,
-      phone: _phoneController.text,
-      flatNumber: _flatController.text,
-      purpose: _purpose,
-      checkInNow: _checkInNow,
-      vehicleNumber: _vehicleController.text,
-    );
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
 
-    _nameController.clear();
-    _phoneController.clear();
-    _flatController.clear();
-    _vehicleController.clear();
+    try {
+      final entry = await widget.provider.addVisitor(
+        visitorName: _nameController.text,
+        phone: _phoneController.text,
+        flatNumber: _flatController.text,
+        residentName: _residentNameController.text,
+        purpose: _purpose,
+        checkInNow: _checkInNow,
+        entryDate: _entryDate,
+        vehicleNumber: _vehicleController.text,
+        notes: _notesController.text,
+      );
 
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        content: Text('Gate pass ${entry.passCode} created for ${entry.visitorName}'),
-      ),
-    );
-    widget.onRegistered();
+      _nameController.clear();
+      _phoneController.clear();
+      _residentNameController.clear();
+      _flatController.clear();
+      _vehicleController.clear();
+      _notesController.clear();
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Gate pass ${entry.passCode} created for ${entry.visitorName}'),
+        ),
+      );
+      widget.onRegistered();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = e.message);
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
   }
 
   @override
@@ -78,7 +132,7 @@ class _RegisterVisitorScreenState extends State<RegisterVisitorScreen> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Create an instant gate pass or pre-approve an expected visitor.',
+          'Enter visitor, resident, purpose, and entry details to issue a gate pass.',
           style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
         ),
         const SizedBox(height: 20),
@@ -98,24 +152,42 @@ class _RegisterVisitorScreenState extends State<RegisterVisitorScreen> {
                       hintText: 'e.g. Rohan Verma',
                       prefixIcon: Icon(Icons.person_outline),
                     ),
-                    validator: (v) =>
-                        (v == null || v.trim().isEmpty) ? 'Enter visitor name' : null,
+                    validator: (v) => (v == null || v.trim().length < 2)
+                        ? 'Visitor name must be at least 2 characters'
+                        : null,
+                  ),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: _phoneController,
+                    keyboardType: TextInputType.phone,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'Phone Number',
+                      hintText: '10 to 15 digits',
+                      prefixIcon: Icon(Icons.phone_outlined),
+                    ),
+                    validator: (v) {
+                      final digits = (v ?? '').replaceAll(RegExp(r'[\s\-()+]'), '');
+                      if (!RegExp(r'^\d{10,15}$').hasMatch(digits)) {
+                        return 'Enter a valid 10 to 15 digit phone number';
+                      }
+                      return null;
+                    },
                   ),
                   const SizedBox(height: 14),
                   LayoutBuilder(
                     builder: (context, constraints) {
                       final wide = constraints.maxWidth >= 560;
-                      final phoneField = TextFormField(
-                        controller: _phoneController,
-                        keyboardType: TextInputType.phone,
+                      final residentField = TextFormField(
+                        controller: _residentNameController,
                         textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(
-                          labelText: 'Phone Number',
-                          hintText: '10-digit mobile',
-                          prefixIcon: Icon(Icons.phone_outlined),
+                          labelText: 'Resident Name',
+                          hintText: 'e.g. Harini S',
+                          prefixIcon: Icon(Icons.badge_outlined),
                         ),
-                        validator: (v) => (v == null || v.trim().length < 7)
-                            ? 'Enter valid phone number'
+                        validator: (v) => (v == null || v.trim().length < 2)
+                            ? 'Enter resident name (min 2 chars)'
                             : null,
                       );
                       final flatField = TextFormField(
@@ -133,7 +205,7 @@ class _RegisterVisitorScreenState extends State<RegisterVisitorScreen> {
                       if (wide) {
                         return Row(
                           children: [
-                            Expanded(child: phoneField),
+                            Expanded(child: residentField),
                             const SizedBox(width: 14),
                             Expanded(child: flatField),
                           ],
@@ -141,7 +213,7 @@ class _RegisterVisitorScreenState extends State<RegisterVisitorScreen> {
                       }
                       return Column(
                         children: [
-                          phoneField,
+                          residentField,
                           const SizedBox(height: 14),
                           flatField,
                         ],
@@ -149,13 +221,55 @@ class _RegisterVisitorScreenState extends State<RegisterVisitorScreen> {
                     },
                   ),
                   const SizedBox(height: 14),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final wide = constraints.maxWidth >= 560;
+                      final dateTile = InkWell(
+                        onTap: _pickEntryDate,
+                        borderRadius: BorderRadius.circular(14),
+                        child: InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: 'Entry Date',
+                            prefixIcon: Icon(Icons.calendar_today_outlined),
+                          ),
+                          child: Text(_formatEntryDate(_entryDate)),
+                        ),
+                      );
+                      final vehicleField = TextFormField(
+                        controller: _vehicleController,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(
+                          labelText: 'Vehicle Number (Optional)',
+                          hintText: 'e.g. TN 37 AB 4412',
+                          prefixIcon: Icon(Icons.directions_car_outlined),
+                        ),
+                      );
+                      if (wide) {
+                        return Row(
+                          children: [
+                            Expanded(child: dateTile),
+                            const SizedBox(width: 14),
+                            Expanded(child: vehicleField),
+                          ],
+                        );
+                      }
+                      return Column(
+                        children: [
+                          dateTile,
+                          const SizedBox(height: 14),
+                          vehicleField,
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 14),
                   TextFormField(
-                    controller: _vehicleController,
+                    controller: _notesController,
                     textInputAction: TextInputAction.done,
                     decoration: const InputDecoration(
-                      labelText: 'Vehicle Number (Optional)',
-                      hintText: 'e.g. TN 37 AB 4412',
-                      prefixIcon: Icon(Icons.directions_car_outlined),
+                      labelText: 'Entry Notes (Optional)',
+                      hintText: 'e.g. Package delivery at main gate',
+                      prefixIcon: Icon(Icons.notes_outlined),
                     ),
                   ),
                   const SizedBox(height: 18),
@@ -191,6 +305,21 @@ class _RegisterVisitorScreenState extends State<RegisterVisitorScreen> {
                     value: _checkInNow,
                     onChanged: (val) => setState(() => _checkInNow = val),
                   ),
+                  if (_errorMessage != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: colors.error.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        _errorMessage!,
+                        style: TextStyle(color: colors.error, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 18),
                   SizedBox(
                     width: double.infinity,
@@ -200,16 +329,16 @@ class _RegisterVisitorScreenState extends State<RegisterVisitorScreen> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: FilledButton.icon(
-                        onPressed: _submit,
+                        onPressed: _isSubmitting ? null : _submit,
                         style: FilledButton.styleFrom(
                           backgroundColor: Colors.transparent,
                           shadowColor: Colors.transparent,
                           padding: const EdgeInsets.symmetric(vertical: 15),
                         ),
                         icon: const Icon(Icons.qr_code_2),
-                        label: const Text(
-                          'Generate Gate Pass',
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                        label: Text(
+                          _isSubmitting ? 'Saving Visitor...' : 'Generate Gate Pass',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                         ),
                       ),
                     ),

@@ -38,23 +38,43 @@ export class MongoVisitorStore {
   }
 
   async create(payload) {
-    const visitorName = typeof payload.visitorName === 'string' ? payload.visitorName.trim() : '';
-    const phone = typeof payload.phone === 'string' ? payload.phone.trim() : '';
-    const flatNumber = typeof payload.flatNumber === 'string'
+    const visitorName = typeof payload?.visitorName === 'string' ? payload.visitorName.trim() : '';
+    const phoneRaw = typeof payload?.phone === 'string' ? payload.phone : '';
+    const phone = phoneRaw.replace(/[\s\-()+]/g, '').trim();
+    const flatNumber = typeof payload?.flatNumber === 'string'
       ? payload.flatNumber.trim().toUpperCase()
       : '';
-    const purpose = typeof payload.purpose === 'string' && VALID_PURPOSES.has(payload.purpose)
-      ? payload.purpose
-      : 'guest';
-    const checkInNow = payload.checkInNow !== false;
-    const vehicleNumber = typeof payload.vehicleNumber === 'string'
+    const residentName = typeof payload?.residentName === 'string'
+      ? payload.residentName.trim()
+      : '';
+    const purposeRaw = typeof payload?.purpose === 'string'
+      ? payload.purpose.trim().toLowerCase()
+      : '';
+    const purpose = VALID_PURPOSES.has(purposeRaw) ? purposeRaw : null;
+    const checkInNow = payload?.checkInNow !== false;
+    const vehicleNumber = typeof payload?.vehicleNumber === 'string'
       ? payload.vehicleNumber.trim().toUpperCase()
       : '';
+    const notes = typeof payload?.notes === 'string' ? payload.notes.trim() : '';
+
+    let entryDateIso = new Date().toISOString();
+    let entryDateValid = true;
+    if (payload?.entryDate !== undefined && payload?.entryDate !== null && String(payload.entryDate).trim() !== '') {
+      const parsedMs = Date.parse(String(payload.entryDate));
+      if (Number.isNaN(parsedMs)) {
+        entryDateValid = false;
+      } else {
+        entryDateIso = new Date(parsedMs).toISOString();
+      }
+    }
 
     const errors = [];
-    if (!visitorName) errors.push('visitorName is required');
-    if (phone.length < 7) errors.push('phone must be at least 7 characters');
+    if (visitorName.length < 2) errors.push('visitorName must be at least 2 characters');
+    if (!/^\d{10,15}$/.test(phone)) errors.push('phone must be 10 to 15 digits');
     if (!flatNumber) errors.push('flatNumber is required');
+    if (residentName.length < 2) errors.push('residentName must be at least 2 characters');
+    if (!purpose) errors.push('purpose must be one of: guest, delivery, service, cab');
+    if (!entryDateValid) errors.push('entryDate must be a valid date');
 
     if (errors.length > 0) {
       const err = new Error(errors.join('; '));
@@ -68,16 +88,24 @@ export class MongoVisitorStore {
       visitorName,
       phone,
       flatNumber,
+      residentName,
       purpose,
       status: checkInNow ? 'checkedIn' : 'expected',
       passCode: `VIS-${crypto.randomInt(1000, 10000)}`,
       vehicleNumber,
+      notes,
+      entryDate: entryDateIso,
       createdAt: nowIso,
       checkInTime: checkInNow ? nowIso : null,
       checkOutTime: null,
     };
 
-    await this.#collection().insertOne({ ...entry });
+    const insertResult = await this.#collection().insertOne({ ...entry });
+    if (!insertResult?.acknowledged || !insertResult?.insertedId) {
+      const err = new Error('Database did not confirm that the visitor record was saved.');
+      err.statusCode = 500;
+      throw err;
+    }
     return entry;
   }
 

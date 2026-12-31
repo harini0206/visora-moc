@@ -174,9 +174,13 @@ class VisitorProvider extends ChangeNotifier {
     required String flatNumber,
     required VisitorPurpose purpose,
     required bool checkInNow,
+    String residentName = '',
+    DateTime? entryDate,
     String vehicleNumber = '',
+    String notes = '',
   }) async {
     _lastError = null;
+    final resolvedEntryDate = entryDate ?? DateTime.now();
 
     if (useRemoteBackend) {
       try {
@@ -184,9 +188,12 @@ class VisitorProvider extends ChangeNotifier {
           visitorName: visitorName,
           phone: phone,
           flatNumber: flatNumber,
+          residentName: residentName,
           purpose: purpose,
           checkInNow: checkInNow,
+          entryDate: resolvedEntryDate,
           vehicleNumber: vehicleNumber,
+          notes: notes,
         );
         _visitors.insert(0, created);
         await _storage.saveVisitors(_visitors);
@@ -206,11 +213,14 @@ class VisitorProvider extends ChangeNotifier {
       visitorName: visitorName.trim(),
       phone: phone.trim(),
       flatNumber: flatNumber.trim().toUpperCase(),
+      residentName: residentName.trim(),
       purpose: purpose,
       status: checkInNow ? VisitorStatus.checkedIn : VisitorStatus.expected,
       passCode: 'VIS-$code',
       createdAt: now,
+      entryDate: resolvedEntryDate,
       vehicleNumber: vehicleNumber.trim().toUpperCase(),
+      notes: notes.trim(),
       checkInTime: checkInNow ? now : null,
     );
 
