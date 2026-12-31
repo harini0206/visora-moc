@@ -8,7 +8,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:rainwater_calculator/app.dart';
 import 'package:rainwater_calculator/core/api_config.dart';
+import 'package:rainwater_calculator/models/user_session.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
+import 'package:rainwater_calculator/screens/admin_screen.dart';
 import 'package:rainwater_calculator/screens/create_account_screen.dart';
 import 'package:rainwater_calculator/screens/forgot_password_screen.dart';
 import 'package:rainwater_calculator/screens/login_screen.dart';
@@ -112,19 +114,23 @@ void main() {
     await tester.enterText(find.widgetWithText(TextFormField, 'Phone Number'), '9876543210');
     await tester.enterText(find.widgetWithText(TextFormField, 'Password'), 'Password123');
 
-    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Create Account'));
+    await tester.drag(find.byType(ListView), const Offset(0, -200));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Create Account'));
     await tester.pumpAndSettle();
 
     expect(find.text('Account created successfully.'), findsOneWidget);
 
     shouldConflict = true;
+    await tester.drag(find.byType(ListView), const Offset(0, 200));
+    await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextFormField, 'Full Name'), 'Harini S');
     await tester.enterText(find.widgetWithText(TextFormField, 'Email ID'), 'harini@example.com');
     await tester.enterText(find.widgetWithText(TextFormField, 'Phone Number'), '9876543210');
     await tester.enterText(find.widgetWithText(TextFormField, 'Password'), 'Password123');
 
-    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Create Account'));
+    await tester.drag(find.byType(ListView), const Offset(0, -200));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Create Account'));
     await tester.pumpAndSettle();
 
@@ -247,5 +253,21 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Password reset successfully. You can now sign in.'), findsOneWidget);
+  });
+
+  testWidgets('AdminScreen blocks resident/security_guard and allows admin', (tester) async {
+    final provider = VisitorProvider();
+    provider.setPreviewRole(UserRole.resident);
+
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AdminScreen(provider: provider))));
+    expect(find.text('Access Denied (403)'), findsOneWidget);
+
+    provider.setPreviewRole(UserRole.securityGuard);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AdminScreen(provider: provider))));
+    expect(find.text('Access Denied (403)'), findsOneWidget);
+
+    provider.setPreviewRole(UserRole.admin);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AdminScreen(provider: provider))));
+    expect(find.text('Admin Console'), findsOneWidget);
   });
 }

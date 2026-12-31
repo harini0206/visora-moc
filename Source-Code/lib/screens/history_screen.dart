@@ -82,13 +82,17 @@ class HistoryScreen extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 12),
               child: VisitorCard(
                 entry: entry,
-                onCheckIn: entry.status == VisitorStatus.expected
+                onCheckIn: provider.activeRole.canCheckInOut &&
+                        entry.status == VisitorStatus.expected
                     ? () => provider.checkInVisitor(entry.id)
                     : null,
-                onCheckOut: entry.status == VisitorStatus.checkedIn
+                onCheckOut: provider.activeRole.canCheckInOut &&
+                        entry.status == VisitorStatus.checkedIn
                     ? () => provider.checkOutVisitor(entry.id)
                     : null,
-                onDelete: () => provider.deleteVisitor(entry.id),
+                onDelete: provider.activeRole.canDeleteVisitors
+                    ? () => provider.deleteVisitor(entry.id)
+                    : null,
               ),
             ),
           ),

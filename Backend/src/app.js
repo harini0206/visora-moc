@@ -1,5 +1,13 @@
+import { hasPermission } from './auth/roles.js';
 import { readJsonBody, sendJson } from './utils/http.js';
 import { signJwt, verifyJwt } from './utils/jwt.js';
+
+function authenticateRequest(req, secret) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) return null;
+  return verifyJwt(token, secret);
+}
 
 export function createRequestHandler({
   config,
@@ -69,9 +77,11 @@ export function createRequestHandler({
         );
       }
 
-      // Guard all visitor and auth API routes when database is disconnected
+      // Guard all visitor, auth, and admin API routes when database is disconnected
       if (
-        (pathname.startsWith('/api/visitors') || pathname.startsWith('/api/auth')) &&
+        (pathname.startsWith('/api/visitors') ||
+          pathname.startsWith('/api/auth') ||
+          pathname.startsWith('/api/admin')) &&
         !dbManager.isConnected()
       ) {
         return sendJson(
@@ -106,7 +116,7 @@ export function createRequestHandler({
         const body = await readJsonBody(req);
         const user = await userStore.authenticateUser(body);
         const token = signJwt(
-          { sub: user.id, email: user.email, name: user.name },
+          { sub: user.id, email: user.email, name: user.name, role: user.role },
           config.jwt.secret,
           config.jwt.expiresInSeconds,
         );
@@ -215,9 +225,61 @@ export function createRequestHandler({
         return sendJson(res, 200, { count: visitors.length, visitors }, corsOrigin);
       }
 
-      // Create visitor
+      // Admin-only routes: /api/admin/users and /api/admin/users/:id/role
+      if (pathname.startsWith('/api/admin')) {
+        let claims;
+        try {
+          claims = authenticateRequest(req, config.jwt.secret);
+        } catch {
+          claims = null;
+        }
+        if (!claims) {
+          return sendJson(res, 401, { error: 'Authentication required. Please sign in.' }, corsOrigin);
+        }
+        const role = claims.role || 'resident';
+        if (!hasPermission(role, 'admin:users')) {
+          return sendJson(
+            res,
+            403,
+            { error: `Access denied: ${role} role cannot access admin controls.` },
+            corsOrigin,
+          );
+        }
+        if (req.method === 'GET' && pathname === '/api/admin/users') {
+          const users = await userStore.listUsers();
+          return sendJson(res, 200, { count: users.length, users }, corsOrigin);
+        }
+        const roleMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/role$/);
+        if (roleMatch && req.method === 'PATCH') {
+          const body = await readJsonBody(req);
+          const updated = await userStore.updateUserRole(
+            decodeURIComponent(roleMatch[1]),
+            body?.role,
+          );
+          if (!updated) {
+            return sendJson(res, 404, { error: 'User account not found.' }, corsOrigin);
+          }
+          return sendJson(res, 200, { user: updated }, corsOrigin);
+        }
+      }
+
+      // Create visitor (if resident attempts immediate walk-in check-in, require guard/admin)
       if (req.method === 'POST' && pathname === '/api/visitors') {
         const body = await readJsonBody(req);
+        let claims = null;
+        try {
+          claims = authenticateRequest(req, config.jwt.secret);
+        } catch {
+          return sendJson(res, 401, { error: 'Invalid authentication token.' }, corsOrigin);
+        }
+        if (claims && body?.checkInNow === true && !hasPermission(claims.role, 'visitors:create_walkin')) {
+          return sendJson(
+            res,
+            403,
+            { error: 'Access denied: only security guards or admins can check in walk-in visitors.' },
+            corsOrigin,
+          );
+        }
         const created = await store.create(body);
         return sendJson(res, 201, { visitor: created }, corsOrigin);
       }
@@ -234,6 +296,23 @@ export function createRequestHandler({
           return sendJson(res, 200, { visitor }, corsOrigin);
         }
         if (req.method === 'DELETE') {
+          let claims = null;
+          try {
+            claims = authenticateRequest(req, config.jwt.secret);
+          } catch {
+            claims = null;
+          }
+          if (!claims) {
+            return sendJson(res, 401, { error: 'Authentication required to delete visitor logs.' }, corsOrigin);
+          }
+          if (!hasPermission(claims.role || 'resident', 'visitors:delete')) {
+            return sendJson(
+              res,
+              403,
+              { error: `Access denied: ${claims.role} role cannot delete visitor records.` },
+              corsOrigin,
+            );
+          }
           const removed = await store.remove(id);
           if (!removed) {
             return sendJson(res, 404, { error: 'Visitor not found' }, corsOrigin);
@@ -244,6 +323,24 @@ export function createRequestHandler({
 
       const actionMatch = pathname.match(/^\/api\/visitors\/([^/]+)\/(check-in|check-out)$/);
       if (actionMatch && req.method === 'PATCH') {
+        let claims = null;
+        try {
+          claims = authenticateRequest(req, config.jwt.secret);
+        } catch {
+          claims = null;
+        }
+        if (!claims) {
+          return sendJson(res, 401, { error: 'Authentication required for gate check-in/out.' }, corsOrigin);
+        }
+        const permission = actionMatch[2] === 'check-in' ? 'visitors:checkin' : 'visitors:checkout';
+        if (!hasPermission(claims.role || 'resident', permission)) {
+          return sendJson(
+            res,
+            403,
+            { error: `Access denied: ${claims.role} role cannot perform gate ${actionMatch[2]}.` },
+            corsOrigin,
+          );
+        }
         const id = decodeURIComponent(actionMatch[1]);
         const action = actionMatch[2];
         const updated = action === 'check-in'

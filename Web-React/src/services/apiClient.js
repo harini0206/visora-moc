@@ -26,6 +26,7 @@ async function parseErrorMessage(response) {
   }
   if (response.status === 400) return 'Invalid request data. Please check your inputs.';
   if (response.status === 401) return 'Invalid email or password. Please check your credentials.';
+  if (response.status === 403) return 'Access denied. Your role does not have permission for this action.';
   if (response.status === 404) return 'Requested visitor record or route was not found.';
   if (response.status === 503) return 'Backend database is disconnected (503).';
   return `Server returned an unexpected error (${response.status}).`;
@@ -37,6 +38,7 @@ export async function requestWithRetry(
     method = 'GET',
     body,
     query,
+    token,
     timeoutMs = REQUEST_TIMEOUT_MS,
     maxRetries = method === 'GET' ? MAX_GET_RETRIES : 0,
     fetchImpl = globalThis.fetch,
@@ -50,9 +52,12 @@ export async function requestWithRetry(
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
       const response = await fetchImpl(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       });
@@ -149,6 +154,13 @@ export const visoraApi = {
   deleteVisitor: (id, options = {}) =>
     requestWithRetry(`/api/visitors/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      maxRetries: 1,
+      ...options,
+    }),
+  listAdminUsers: (token, options = {}) =>
+    requestWithRetry('/api/admin/users', {
+      method: 'GET',
+      token,
       maxRetries: 1,
       ...options,
     }),

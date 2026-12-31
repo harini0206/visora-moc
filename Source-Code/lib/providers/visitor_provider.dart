@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../core/api_config.dart';
+import '../models/user_session.dart';
 import '../models/visitor_entry.dart';
 import '../services/api_client.dart';
 import '../services/visitor_storage_service.dart';
@@ -26,6 +27,21 @@ class VisitorProvider extends ChangeNotifier {
   BackendHealthResult? _lastHealthResult;
   String _searchQuery = '';
   VisitorStatus? _statusFilter;
+  UserSession? _session;
+  UserRole _previewRole = UserRole.admin;
+
+  UserSession? get currentSession => _session;
+  UserRole get activeRole => _session?.role ?? _previewRole;
+
+  void setSession(UserSession? session) {
+    _session = session;
+    notifyListeners();
+  }
+
+  void setPreviewRole(UserRole role) {
+    _previewRole = role;
+    notifyListeners();
+  }
 
   bool get isLoading => _isLoading;
   bool get isTestingConnection => _isTestingConnection;

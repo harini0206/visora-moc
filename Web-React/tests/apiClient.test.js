@@ -187,3 +187,17 @@ test('requestPasswordReset handles email failure (503) and resetPassword handles
   );
   assert.equal(resetOk.confirmed, true);
 });
+
+test('listAdminUsers throws readable 403 error when role lacks permission', async () => {
+  await assert.rejects(
+    () =>
+      visoraApi.listAdminUsers('resident-token', {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ error: 'Access denied: resident role cannot access admin controls.' }),
+            { status: 403, headers: { 'Content-Type': 'application/json' } },
+          ),
+      }),
+    (err) => err.statusCode === 403 && err.message.includes('Access denied'),
+  );
+});

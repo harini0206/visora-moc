@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/user_session.dart';
 import '../services/api_client.dart';
 import '../theme/app_theme.dart';
 
@@ -26,6 +27,7 @@ class _CreateAccountScreenState extends State<CreateAccountScreen> {
   bool _isSubmitting = false;
   String? _statusMessage;
   bool _isSuccess = false;
+  UserRole _selectedRole = UserRole.resident;
 
   static final _emailRegex = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
 
@@ -62,6 +64,7 @@ class _CreateAccountScreenState extends State<CreateAccountScreen> {
         email: _emailController.text,
         phone: _phoneController.text,
         password: _passwordController.text,
+        role: _selectedRole.apiValue,
       );
 
       if (!mounted) return;
@@ -197,6 +200,23 @@ class _CreateAccountScreenState extends State<CreateAccountScreen> {
                             }
                             return null;
                           },
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          'Account Role',
+                          style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: UserRole.values.map((role) {
+                            return ChoiceChip(
+                              label: Text(role.label),
+                              selected: _selectedRole == role,
+                              onSelected: (_) => setState(() => _selectedRole = role),
+                            );
+                          }).toList(),
                         ),
                         const SizedBox(height: 18),
                         if (_statusMessage != null) ...[

@@ -269,7 +269,9 @@ class DashboardScreen extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 12),
               child: VisitorCard(
                 entry: entry,
-                onCheckOut: () => provider.checkOutVisitor(entry.id),
+                onCheckOut: provider.activeRole.canCheckInOut
+                    ? () => provider.checkOutVisitor(entry.id)
+                    : null,
               ),
             ),
           ),

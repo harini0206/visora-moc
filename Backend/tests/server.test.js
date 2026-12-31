@@ -221,20 +221,43 @@ test('handles disconnect -> reconnect safely and executes visitor CRUD when conn
     const { visitor } = await createRes.json();
     assert.equal(visitor.status, 'expected');
 
+    // Create admin user and sign in for protected visitor CRUD
+    await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Admin User',
+        email: 'admin@visora.app',
+        phone: '9000000001',
+        password: 'Password123',
+        role: 'admin',
+      }),
+    });
+    const adminLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@visora.app', password: 'Password123' }),
+    });
+    const { token: adminToken } = await adminLoginRes.json();
+    const authHeader = { Authorization: `Bearer ${adminToken}` };
+
     const inRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-in`, {
       method: 'PATCH',
+      headers: authHeader,
     });
     assert.equal(inRes.status, 200);
     assert.equal((await inRes.json()).visitor.status, 'checkedIn');
 
     const outRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-out`, {
       method: 'PATCH',
+      headers: authHeader,
     });
     assert.equal(outRes.status, 200);
     assert.equal((await outRes.json()).visitor.status, 'checkedOut');
 
     const delRes = await fetch(`${baseUrl}/api/visitors/${visitor.id}`, {
       method: 'DELETE',
+      headers: authHeader,
     });
     assert.equal(delRes.status, 200);
 
@@ -559,6 +582,109 @@ test('forgot/reset password handles token expiry, single-use reset, and email fa
     assert.equal(expiredRes.status, 400);
     const expiredJson = await expiredRes.json();
     assert.match(expiredJson.error, /expired/i);
+  } finally {
+    await closeAll();
+  }
+});
+
+test('enforces role-based permissions for resident, security_guard, and admin', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    async function createAndLogin(name, email, phone, role) {
+      await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, phone, password: 'Password123', role }),
+      });
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'Password123' }),
+      });
+      return res.json();
+    }
+
+    const resAuth = await createAndLogin('Res', 'res@visora.app', '9111111111', 'resident');
+    const guardAuth = await createAndLogin('Guard', 'guard@visora.app', '9222222222', 'security_guard');
+    const adminAuth = await createAndLogin('Admin', 'admin@visora.app', '9333333333', 'admin');
+
+    assert.equal(resAuth.user.role, 'resident');
+    assert.equal(guardAuth.user.role, 'security_guard');
+    assert.equal(adminAuth.user.role, 'admin');
+
+    // Resident pre-approves visitor (allowed)
+    const createRes = await fetch(`${baseUrl}/api/visitors`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resAuth.token}`,
+      },
+      body: JSON.stringify({
+        visitorName: 'Guest One',
+        phone: '9876543210',
+        flatNumber: 'A-101',
+        checkInNow: false,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const { visitor } = await createRes.json();
+
+    // Resident cannot check-in (403) or access admin panel (403)
+    const resCheckIn = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-in`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${resAuth.token}` },
+    });
+    assert.equal(resCheckIn.status, 403);
+
+    const resAdmin = await fetch(`${baseUrl}/api/admin/users`, {
+      headers: { Authorization: `Bearer ${resAuth.token}` },
+    });
+    assert.equal(resAdmin.status, 403);
+
+    // Security guard can check-in (200) but cannot delete (403) or access admin (403)
+    const guardCheckIn = await fetch(`${baseUrl}/api/visitors/${visitor.id}/check-in`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${guardAuth.token}` },
+    });
+    assert.equal(guardCheckIn.status, 200);
+
+    const guardDelete = await fetch(`${baseUrl}/api/visitors/${visitor.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${guardAuth.token}` },
+    });
+    assert.equal(guardDelete.status, 403);
+
+    // Admin can access /api/admin/users (200) and delete visitor (200)
+    const adminUsers = await fetch(`${baseUrl}/api/admin/users`, {
+      headers: { Authorization: `Bearer ${adminAuth.token}` },
+    });
+    assert.equal(adminUsers.status, 200);
+    assert.equal((await adminUsers.json()).count, 3);
+
+    const adminDelete = await fetch(`${baseUrl}/api/visitors/${visitor.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminAuth.token}` },
+    });
+    assert.equal(adminDelete.status, 200);
   } finally {
     await closeAll();
   }

@@ -19,6 +19,7 @@ export default function App() {
   const [acctEmail, setAcctEmail] = useState('');
   const [acctPhone, setAcctPhone] = useState('');
   const [acctPassword, setAcctPassword] = useState('');
+  const [acctRole, setAcctRole] = useState('resident');
   const [acctStatus, setAcctStatus] = useState(null);
   const [acctSubmitting, setAcctSubmitting] = useState(false);
 
@@ -104,6 +105,7 @@ export default function App() {
         email: acctEmail.trim(),
         phone: acctPhone.trim(),
         password: acctPassword,
+        role: acctRole,
       });
       setAcctStatus({ ok: true, message: res.message || 'Account created successfully.' });
       setAcctName('');
@@ -235,6 +237,11 @@ export default function App() {
             minLength={8}
             required
           />
+          <select value={acctRole} onChange={(e) => setAcctRole(e.target.value)}>
+            <option value="resident">Resident</option>
+            <option value="security_guard">Security Guard</option>
+            <option value="admin">Admin</option>
+          </select>
           <button type="submit" className="secondary" disabled={acctSubmitting}>
             {acctSubmitting ? 'Creating...' : 'Create Account'}
           </button>
@@ -251,7 +258,8 @@ export default function App() {
         {authSession ? (
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="status-ok">
-              Signed in as {authSession.user.name} ({authSession.user.email})
+              Signed in as {authSession.user.name} ({authSession.user.email}) • Role:{' '}
+              {authSession.user.role}
             </span>
             <button
               type="button"
@@ -380,19 +388,51 @@ export default function App() {
               <span>{v.status}</span>
             </div>
             <div className="row">
-              {v.status === 'expected' && (
-                <button type="button" onClick={() => visoraApi.checkInVisitor(v.id).then(refreshVisitors)}>
-                  Check In
+              {v.status === 'expected' &&
+                (authSession?.user?.role === 'security_guard' ||
+                  authSession?.user?.role === 'admin') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      visoraApi
+                        .checkInVisitor(v.id, { token: authSession.token })
+                        .then(refreshVisitors)
+                        .catch((err) => setError(err.message))
+                    }
+                  >
+                    Check In
+                  </button>
+                )}
+              {v.status === 'checkedIn' &&
+                (authSession?.user?.role === 'security_guard' ||
+                  authSession?.user?.role === 'admin') && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() =>
+                      visoraApi
+                        .checkOutVisitor(v.id, { token: authSession.token })
+                        .then(refreshVisitors)
+                        .catch((err) => setError(err.message))
+                    }
+                  >
+                    Check Out
+                  </button>
+                )}
+              {authSession?.user?.role === 'admin' && (
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={() =>
+                    visoraApi
+                      .deleteVisitor(v.id, { token: authSession.token })
+                      .then(refreshVisitors)
+                      .catch((err) => setError(err.message))
+                  }
+                >
+                  Delete
                 </button>
               )}
-              {v.status === 'checkedIn' && (
-                <button type="button" className="secondary" onClick={() => visoraApi.checkOutVisitor(v.id).then(refreshVisitors)}>
-                  Check Out
-                </button>
-              )}
-              <button type="button" className="danger" onClick={() => visoraApi.deleteVisitor(v.id).then(refreshVisitors)}>
-                Delete
-              </button>
             </div>
           </div>
         ))}

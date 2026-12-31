@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 
+import { normalizeRole, VALID_ROLES } from '../auth/roles.js';
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function normalizePhone(raw) {
@@ -11,6 +13,7 @@ export function validateUserRegistration(payload) {
   const email = typeof payload?.email === 'string' ? payload.email.trim().toLowerCase() : '';
   const phone = normalizePhone(payload?.phone);
   const password = typeof payload?.password === 'string' ? payload.password : '';
+  const role = payload?.role === undefined ? 'resident' : normalizeRole(payload?.role);
 
   const errors = [];
   if (name.length < 2) {
@@ -25,6 +28,9 @@ export function validateUserRegistration(payload) {
   if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
     errors.push('Password must be at least 8 characters and include a letter and a number');
   }
+  if (!role) {
+    errors.push(`Role must be one of: ${VALID_ROLES.join(', ')}`);
+  }
 
   if (errors.length > 0) {
     const err = new Error(errors.join('; '));
@@ -32,7 +38,7 @@ export function validateUserRegistration(payload) {
     throw err;
   }
 
-  return { name, email, phone, password };
+  return { name, email, phone, password, role };
 }
 
 function hashPassword(password) {
@@ -59,7 +65,7 @@ export class MongoUserStore {
   }
 
   async createAccount(payload) {
-    const { name, email, phone, password } = validateUserRegistration(payload);
+    const { name, email, phone, password, role } = validateUserRegistration(payload);
     const col = this.#collection();
 
     const existingEmail = await col.findOne({ email }, { projection: { _id: 0, id: 1 } });
@@ -83,6 +89,7 @@ export class MongoUserStore {
       name,
       email,
       phone,
+      role,
       passwordHash: hash,
       passwordSalt: salt,
       createdAt: nowIso,
@@ -119,6 +126,7 @@ export class MongoUserStore {
       name: userDoc.name,
       email: userDoc.email,
       phone: userDoc.phone,
+      role: userDoc.role || 'resident',
       createdAt: userDoc.createdAt,
     };
   }
@@ -146,8 +154,34 @@ export class MongoUserStore {
       name: userDoc.name,
       email: userDoc.email,
       phone: userDoc.phone,
+      role: userDoc.role || 'resident',
       createdAt: userDoc.createdAt,
     };
+  }
+
+  async listUsers() {
+    return this.#collection()
+      .find({}, { projection: { _id: 0, passwordHash: 0, passwordSalt: 0, resetTokenHash: 0 } })
+      .sort({ createdAt: -1 })
+      .toArray();
+  }
+
+  async updateUserRole(id, rawRole) {
+    const role = normalizeRole(rawRole);
+    if (!role) {
+      const err = new Error(`Role must be one of: ${VALID_ROLES.join(', ')}`);
+      err.statusCode = 400;
+      throw err;
+    }
+    const updated = await this.#collection().findOneAndUpdate(
+      { id },
+      { $set: { role } },
+      {
+        returnDocument: 'after',
+        projection: { _id: 0, passwordHash: 0, passwordSalt: 0, resetTokenHash: 0 },
+      },
+    );
+    return updated || null;
   }
 
   async findById(id) {

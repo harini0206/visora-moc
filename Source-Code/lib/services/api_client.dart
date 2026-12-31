@@ -158,6 +158,7 @@ class VisoraApiClient {
     required String email,
     required String phone,
     required String password,
+    String role = 'resident',
   }) async {
     final response = await _sendWithRetry(
       method: 'POST',
@@ -167,6 +168,7 @@ class VisoraApiClient {
         'email': email.trim(),
         'phone': phone.trim(),
         'password': password,
+        'role': role,
       },
       maxRetries: 0,
     );
@@ -303,6 +305,7 @@ class VisoraApiClient {
     return switch (response.statusCode) {
       400 => 'Invalid request data. Please check your inputs.',
       401 => 'Invalid email or password. Please check your credentials.',
+      403 => 'Access denied. Your role does not have permission for this action.',
       404 => 'Requested visitor record or endpoint was not found.',
       503 => 'Backend database is currently disconnected (503).',
       _ => 'Server error (${response.statusCode}). Please try again.',

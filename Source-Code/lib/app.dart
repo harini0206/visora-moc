@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'providers/visitor_provider.dart';
+import 'screens/admin_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/guide_screen.dart';
 import 'screens/history_screen.dart';
@@ -71,7 +72,10 @@ class _VisoraAppState extends State<VisoraApp> {
             ),
             HistoryScreen(provider: _provider),
             GuideScreen(provider: _provider),
+            if (_provider.activeRole.canAccessAdminPanel) AdminScreen(provider: _provider),
           ];
+
+          final safeIndex = _selectedIndex >= destinations.length ? 0 : _selectedIndex;
 
           return LayoutBuilder(
             builder: (context, constraints) {
@@ -80,7 +84,7 @@ class _VisoraAppState extends State<VisoraApp> {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1080),
                   child: IndexedStack(
-                    index: _selectedIndex,
+                    index: safeIndex,
                     children: destinations,
                   ),
                 ),
@@ -91,7 +95,7 @@ class _VisoraAppState extends State<VisoraApp> {
                   body: Row(
                     children: [
                       NavigationRail(
-                        selectedIndex: _selectedIndex,
+                        selectedIndex: safeIndex,
                         onDestinationSelected: (i) => setState(() => _selectedIndex = i),
                         labelType: NavigationRailLabelType.all,
                         leading: Padding(
@@ -123,27 +127,33 @@ class _VisoraAppState extends State<VisoraApp> {
                             ),
                           ),
                         ),
-                        destinations: const [
-                          NavigationRailDestination(
+                        destinations: [
+                          const NavigationRailDestination(
                             icon: Icon(Icons.home_outlined),
                             selectedIcon: Icon(Icons.home),
                             label: Text('Home'),
                           ),
-                          NavigationRailDestination(
+                          const NavigationRailDestination(
                             icon: Icon(Icons.person_add_alt_1_outlined),
                             selectedIcon: Icon(Icons.person_add_alt_1),
                             label: Text('Register'),
                           ),
-                          NavigationRailDestination(
+                          const NavigationRailDestination(
                             icon: Icon(Icons.list_alt_outlined),
                             selectedIcon: Icon(Icons.list_alt),
                             label: Text('Log'),
                           ),
-                          NavigationRailDestination(
+                          const NavigationRailDestination(
                             icon: Icon(Icons.apartment_outlined),
                             selectedIcon: Icon(Icons.apartment),
                             label: Text('Directory'),
                           ),
+                          if (_provider.activeRole.canAccessAdminPanel)
+                            const NavigationRailDestination(
+                              icon: Icon(Icons.admin_panel_settings_outlined),
+                              selectedIcon: Icon(Icons.admin_panel_settings),
+                              label: Text('Admin'),
+                            ),
                         ],
                       ),
                       const VerticalDivider(width: 1),
@@ -170,29 +180,35 @@ class _VisoraAppState extends State<VisoraApp> {
                 ),
                 body: SafeArea(child: bodyContent),
                 bottomNavigationBar: NavigationBar(
-                  selectedIndex: _selectedIndex,
+                  selectedIndex: safeIndex,
                   onDestinationSelected: (index) => setState(() => _selectedIndex = index),
-                  destinations: const [
-                    NavigationDestination(
+                  destinations: [
+                    const NavigationDestination(
                       icon: Icon(Icons.home_outlined),
                       selectedIcon: Icon(Icons.home),
                       label: 'Home',
                     ),
-                    NavigationDestination(
+                    const NavigationDestination(
                       icon: Icon(Icons.person_add_alt_1_outlined),
                       selectedIcon: Icon(Icons.person_add_alt_1),
                       label: 'Register',
                     ),
-                    NavigationDestination(
+                    const NavigationDestination(
                       icon: Icon(Icons.list_alt_outlined),
                       selectedIcon: Icon(Icons.list_alt),
                       label: 'Log',
                     ),
-                    NavigationDestination(
+                    const NavigationDestination(
                       icon: Icon(Icons.apartment_outlined),
                       selectedIcon: Icon(Icons.apartment),
                       label: 'Directory',
                     ),
+                    if (_provider.activeRole.canAccessAdminPanel)
+                      const NavigationDestination(
+                        icon: Icon(Icons.admin_panel_settings_outlined),
+                        selectedIcon: Icon(Icons.admin_panel_settings),
+                        label: 'Admin',
+                      ),
                   ],
                 ),
               );
