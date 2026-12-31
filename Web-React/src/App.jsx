@@ -55,6 +55,14 @@ export default function App() {
   const [fbStatusMsg, setFbStatusMsg] = useState(null);
   const [feedbackList, setFeedbackList] = useState([]);
 
+  const [sosType, setSosType] = useState('security');
+  const [sosFlat, setSosFlat] = useState('');
+  const [sosMessage, setSosMessage] = useState('');
+  const [sosConfirmed, setSosConfirmed] = useState(false);
+  const [sosStatusMsg, setSosStatusMsg] = useState(null);
+  const [sosAlerts, setSosAlerts] = useState([]);
+  const [sosContacts, setSosContacts] = useState([]);
+
   const [acctName, setAcctName] = useState('');
   const [acctEmail, setAcctEmail] = useState('');
   const [acctPhone, setAcctPhone] = useState('');
@@ -83,7 +91,7 @@ export default function App() {
       const fromDate = overrides.fromDate !== undefined ? overrides.fromDate : historyFromDate;
       const toDate = overrides.toDate !== undefined ? overrides.toDate : historyToDate;
 
-      const [listData, summaryData, notifData, fbData] = await Promise.all([
+      const [listData, summaryData, notifData, fbData, sosData] = await Promise.all([
         visoraApi.listVisitors({ q, status, fromDate, toDate }),
         visoraApi.getDashboardSummary(),
         visoraApi.listNotifications().catch((notifErr) => {
@@ -91,6 +99,7 @@ export default function App() {
           return { notifications: [] };
         }),
         visoraApi.listFeedback().catch(() => ({ feedback: [] })),
+        visoraApi.listSosAlerts().catch(() => ({ alerts: [], contacts: [] })),
       ]);
       setVisitors(listData.visitors || []);
       if (summaryData?.summary) {
@@ -101,6 +110,12 @@ export default function App() {
       }
       if (fbData?.feedback) {
         setFeedbackList(fbData.feedback);
+      }
+      if (sosData?.alerts) {
+        setSosAlerts(sosData.alerts);
+      }
+      if (sosData?.contacts) {
+        setSosContacts(sosData.contacts);
       }
     } catch (err) {
       setError(err.message);
@@ -337,6 +352,39 @@ export default function App() {
     }
   }
 
+  async function handleTriggerSos(e) {
+    e.preventDefault();
+    setSosStatusMsg(null);
+    if (!sosConfirmed) {
+      setSosStatusMsg({
+        ok: false,
+        message: 'Check the confirmation box to prevent accidental SOS alerts.',
+      });
+      return;
+    }
+    if (!window.confirm(`Confirm sending ${sosType.toUpperCase()} Emergency SOS?`)) {
+      return;
+    }
+    try {
+      const res = await visoraApi.triggerSosAlert(
+        {
+          type: sosType,
+          flatNumber: sosFlat.trim(),
+          message: sosMessage.trim(),
+          confirmedByUser: true,
+        },
+        authSession?.token,
+      );
+      setSosStatusMsg({ ok: true, message: res.message });
+      setSosFlat('');
+      setSosMessage('');
+      setSosConfirmed(false);
+      await refreshVisitors();
+    } catch (err) {
+      setSosStatusMsg({ ok: false, message: err.message });
+    }
+  }
+
   async function handleResetPassword(e) {
     e.preventDefault();
     setResetStatus(null);
@@ -446,6 +494,39 @@ export default function App() {
       await refreshVisitors();
     } catch (err) {
       setFbStatusMsg({ ok: false, message: err.message });
+    }
+  }
+
+  async function handleTriggerSos(e) {
+    e.preventDefault();
+    setSosStatusMsg(null);
+    if (!sosConfirmed) {
+      setSosStatusMsg({
+        ok: false,
+        message: 'Check the confirmation box to prevent accidental SOS alerts.',
+      });
+      return;
+    }
+    if (!window.confirm(`Confirm sending ${sosType.toUpperCase()} Emergency SOS?`)) {
+      return;
+    }
+    try {
+      const res = await visoraApi.triggerSosAlert(
+        {
+          type: sosType,
+          flatNumber: sosFlat.trim(),
+          message: sosMessage.trim(),
+          confirmedByUser: true,
+        },
+        authSession?.token,
+      );
+      setSosStatusMsg({ ok: true, message: res.message });
+      setSosFlat('');
+      setSosMessage('');
+      setSosConfirmed(false);
+      await refreshVisitors();
+    } catch (err) {
+      setSosStatusMsg({ ok: false, message: err.message });
     }
   }
 
@@ -810,6 +891,83 @@ export default function App() {
                 Mark Read
               </button>
             )}
+          </div>
+        ))}
+      </div>
+
+      <div className="card" style={{ borderColor: '#fecaca' }}>
+        <h3 style={{ marginTop: 0, color: '#b91c1c' }}>Emergency SOS &amp; Contacts</h3>
+        <form className="row" onSubmit={handleTriggerSos} style={{ marginBottom: 12 }}>
+          <select value={sosType} onChange={(e) => setSosType(e.target.value)}>
+            <option value="security">Security Threat</option>
+            <option value="medical">Medical</option>
+            <option value="fire">Fire</option>
+            <option value="other">Other</option>
+          </select>
+          <input
+            placeholder="Flat / Location"
+            value={sosFlat}
+            onChange={(e) => setSosFlat(e.target.value)}
+          />
+          <input
+            style={{ flex: 1, minWidth: 200 }}
+            placeholder="Emergency note (optional)"
+            value={sosMessage}
+            onChange={(e) => setSosMessage(e.target.value)}
+          />
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+            <input
+              type="checkbox"
+              checked={sosConfirmed}
+              onChange={(e) => setSosConfirmed(e.target.checked)}
+            />
+            Confirm real emergency
+          </label>
+          <button type="submit" className="danger">
+            Send SOS
+          </button>
+        </form>
+        {sosStatusMsg && (
+          <p className={sosStatusMsg.ok ? 'status-ok' : 'status-err'}>{sosStatusMsg.message}</p>
+        )}
+        {sosContacts.length > 0 && (
+          <p style={{ fontSize: 13, color: 'var(--muted)' }}>
+            24/7 Contacts: {sosContacts.map((c) => `${c.name} (${c.phone})`).join(' • ')}
+          </p>
+        )}
+        {sosAlerts.slice(0, 5).map((a) => (
+          <div
+            key={a.id}
+            className="row"
+            style={{
+              justifyContent: 'space-between',
+              padding: '6px 0',
+              borderBottom: '1px solid var(--border)',
+            }}
+          >
+            <div>
+              <strong>SOS [{a.type}]</strong> ({a.status}) — Flat {a.flatNumber || '—'} •{' '}
+              {a.triggeredBy}
+            </div>
+            {(authSession?.user?.role === 'security_guard' ||
+              authSession?.user?.role === 'admin') &&
+              a.status !== 'resolved' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    visoraApi
+                      .updateSosStatus(
+                        a.id,
+                        { status: a.status === 'active' ? 'acknowledged' : 'resolved' },
+                        authSession.token,
+                      )
+                      .then(() => refreshVisitors())
+                      .catch((err) => setSosStatusMsg({ ok: false, message: err.message }))
+                  }
+                >
+                  {a.status === 'active' ? 'Acknowledge' : 'Resolve'}
+                </button>
+              )}
           </div>
         ))}
       </div>

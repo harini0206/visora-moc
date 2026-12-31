@@ -16,6 +16,7 @@ function createMockMongoClientFactory({ shouldFailConnect = false } = {}) {
     security_logs: [],
     suspicious_reports: [],
     feedback: [],
+    sos_alerts: [],
   };
   let failNextConnect = shouldFailConnect;
   let failPing = false;
@@ -1551,6 +1552,102 @@ test('residents submit complaints/feedback and admins respond and update progres
     const listJson = await listRes.json();
     assert.equal(listJson.count, 1);
     assert.equal(listJson.feedback[0].status, 'resolved');
+  } finally {
+    await closeAll();
+  }
+});
+
+test('emergency SOS prevents accidental unconfirmed alerts, returns contacts, and tracks status', async () => {
+  const mock = createMockMongoClientFactory({ shouldFailConnect: false });
+  const dbManager = new MongoConnectionManager(
+    {
+      uri: 'mongodb://127.0.0.1:27017/visora',
+      dbName: 'visora',
+      connectTimeoutMS: 500,
+      serverSelectionTimeoutMS: 500,
+      reconnectIntervalMS: 60000,
+      maxPoolSize: 5,
+    },
+    { clientFactory: mock.factory, logger: { log() {}, error() {} } },
+  );
+
+  const { port, closeAll } = await startServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbManager,
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    async function createAndLogin(name, email, phone, role) {
+      await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, phone, password: 'Password123', role }),
+      });
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'Password123' }),
+      });
+      return res.json();
+    }
+
+    const resAuth = await createAndLogin('Res', 'sosres@visora.app', '9933333331', 'resident');
+    const guardAuth = await createAndLogin('Guard', 'sosguard@visora.app', '9933333332', 'security_guard');
+
+    // 1. Unconfirmed SOS is rejected (400) to prevent accidental alerts
+    const unconfirmedRes = await fetch(`${baseUrl}/api/sos`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resAuth.token}`,
+      },
+      body: JSON.stringify({
+        type: 'medical',
+        flatNumber: 'A-101',
+        confirmedByUser: false,
+      }),
+    });
+    assert.equal(unconfirmedRes.status, 400);
+
+    // 2. Confirmed SOS succeeds (201)
+    const sosRes = await fetch(`${baseUrl}/api/sos`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resAuth.token}`,
+      },
+      body: JSON.stringify({
+        type: 'medical',
+        flatNumber: 'A-101',
+        message: 'Urgent medical help',
+        confirmedByUser: true,
+      }),
+    });
+    assert.equal(sosRes.status, 201);
+    const sosJson = await sosRes.json();
+    assert.equal(sosJson.confirmed, true);
+    assert.equal(sosJson.alert.status, 'active');
+
+    // 3. Guard acknowledges and resolves SOS
+    const ackRes = await fetch(`${baseUrl}/api/sos/${sosJson.alert.id}/status`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${guardAuth.token}`,
+      },
+      body: JSON.stringify({ status: 'acknowledged', responderNotes: 'Guard en route' }),
+    });
+    assert.equal(ackRes.status, 200);
+    assert.equal((await ackRes.json()).alert.status, 'acknowledged');
+
+    // 4. GET /api/sos returns alerts and emergency contacts
+    const getSos = await fetch(`${baseUrl}/api/sos`);
+    assert.equal(getSos.status, 200);
+    const getJson = await getSos.json();
+    assert.equal(getJson.count, 1);
+    assert.ok(getJson.contacts.length >= 4);
   } finally {
     await closeAll();
   }

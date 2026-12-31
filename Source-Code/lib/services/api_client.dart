@@ -7,6 +7,7 @@ import '../core/api_config.dart';
 import '../models/app_notification.dart';
 import '../models/feedback_entry.dart';
 import '../models/security_models.dart';
+import '../models/sos_alert.dart';
 import '../models/visitor_entry.dart';
 
 class ApiException implements Exception {
@@ -386,6 +387,70 @@ class VisoraApiClient {
       throw const ApiException('Database did not confirm feedback update.');
     }
     return FeedbackEntry.fromJson(fb);
+  }
+
+  Future<List<SosAlert>> fetchSosAlerts() async {
+    final response = await _sendWithRetry(
+      method: 'GET',
+      uri: ApiConfig.endpoint('/api/sos'),
+      maxRetries: ApiConfig.maxGetRetries,
+    );
+    final data = _decodeSuccessMap(response);
+    final list = data['alerts'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(SosAlert.fromJson)
+        .toList();
+  }
+
+  Future<SosAlert> triggerSosAlert({
+    required SosType type,
+    required bool confirmedByUser,
+    String message = '',
+    String flatNumber = '',
+  }) async {
+    if (!confirmedByUser) {
+      throw const ApiException('Explicit confirmation is required to send an SOS alert.');
+    }
+    final response = await _sendWithRetry(
+      method: 'POST',
+      uri: ApiConfig.endpoint('/api/sos'),
+      body: {
+        'type': type.apiValue,
+        'message': message.trim(),
+        'flatNumber': flatNumber.trim(),
+        'confirmedByUser': confirmedByUser,
+      },
+      maxRetries: 0,
+    );
+    final data = _decodeSuccessMap(response);
+    final alert = data['alert'];
+    if (data['confirmed'] != true || alert is! Map<String, dynamic>) {
+      throw const ApiException('Database did not confirm SOS alert submission.');
+    }
+    return SosAlert.fromJson(alert);
+  }
+
+  Future<SosAlert> updateSosStatus({
+    required String id,
+    required SosStatus status,
+    String responderNotes = '',
+  }) async {
+    final response = await _sendWithRetry(
+      method: 'PATCH',
+      uri: ApiConfig.endpoint('/api/sos/$id/status'),
+      body: {
+        'status': status.apiValue,
+        'responderNotes': responderNotes.trim(),
+      },
+      maxRetries: 1,
+    );
+    final data = _decodeSuccessMap(response);
+    final alert = data['alert'];
+    if (data['confirmed'] != true || alert is! Map<String, dynamic>) {
+      throw const ApiException('Database did not confirm SOS status update.');
+    }
+    return SosAlert.fromJson(alert);
   }
 
   Future<VisitorEntry> checkInVisitor(String id) async {

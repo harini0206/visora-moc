@@ -4,6 +4,7 @@ import { loadConfig } from './config/env.js';
 import { MongoConnectionManager } from './db/mongoClient.js';
 import { EmailService } from './services/emailService.js';
 import { MongoFeedbackStore } from './services/feedbackStore.js';
+import { MongoSosStore } from './services/sosStore.js';
 import { MongoUserStore } from './services/mongoUserStore.js';
 import { MongoVisitorStore } from './services/mongoVisitorStore.js';
 import { NotificationService } from './services/notificationService.js';
@@ -35,6 +36,7 @@ export async function startServer(overrides = {}) {
     overrides.securityLogStore || new SecurityLogStore(dbManager);
   const feedbackStore =
     overrides.feedbackStore || new MongoFeedbackStore(dbManager);
+  const sosStore = overrides.sosStore || new MongoSosStore(dbManager);
 
   let activePort = await findAvailablePort(config.port, config.host, {
     strict: config.strictPort,
@@ -49,6 +51,7 @@ export async function startServer(overrides = {}) {
     notificationService,
     securityLogStore,
     feedbackStore,
+    sosStore,
     getPort: () => activePort,
   });
 

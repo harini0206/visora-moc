@@ -11,6 +11,7 @@ import 'package:rainwater_calculator/core/api_config.dart';
 import 'package:rainwater_calculator/models/app_notification.dart';
 import 'package:rainwater_calculator/models/feedback_entry.dart';
 import 'package:rainwater_calculator/models/security_models.dart';
+import 'package:rainwater_calculator/models/sos_alert.dart';
 import 'package:rainwater_calculator/models/user_session.dart';
 import 'package:rainwater_calculator/models/visitor_entry.dart';
 import 'package:rainwater_calculator/providers/visitor_provider.dart';
@@ -22,6 +23,7 @@ import 'package:rainwater_calculator/screens/login_screen.dart';
 import 'package:rainwater_calculator/screens/notifications_screen.dart';
 import 'package:rainwater_calculator/screens/qr_scanner_screen.dart';
 import 'package:rainwater_calculator/screens/security_guard_screen.dart';
+import 'package:rainwater_calculator/screens/sos_screen.dart';
 import 'package:rainwater_calculator/screens/visitor_detail_screen.dart';
 import 'package:rainwater_calculator/services/api_client.dart';
 import 'package:rainwater_calculator/widgets/visitor_card.dart';
@@ -594,5 +596,36 @@ void main() {
     expect(find.textContaining('Intercom Issue'), findsOneWidget);
     expect(find.text('Resolved'), findsOneWidget);
     expect(find.textContaining('Relay replaced by technician'), findsOneWidget);
+  });
+
+  testWidgets('SosScreen prevents accidental alerts without confirmation and displays success when confirmed',
+      (tester) async {
+    final provider = VisitorProvider();
+    await provider.init();
+
+    // 1. Unconfirmed call is rejected
+    await expectLater(
+      () => provider.triggerSosAlert(type: SosType.medical, confirmedByUser: false),
+      throwsA(isA<ApiException>()),
+    );
+
+    // 2. Render SosScreen, tap Send Emergency SOS, require checkbox before Confirm & Send SOS works
+    await tester.pumpWidget(MaterialApp(home: SosScreen(provider: provider)));
+    expect(find.text('Emergency Contacts (24/7)'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -150));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Send Emergency SOS'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm Emergency SOS'), findsOneWidget);
+    await tester.tap(find.text('I confirm this is a real emergency'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm & Send SOS'));
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(ListView), const Offset(0, 200));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('SOS Alert Submitted Successfully!'), findsOneWidget);
   });
 }

@@ -456,3 +456,28 @@ test('submitFeedback and respondToFeedback track status and admin responses', as
   );
   assert.equal(updated.feedback.status, 'resolved');
 });
+
+test('triggerSosAlert requires explicit confirmation and tracks status updates', async () => {
+  await assert.rejects(
+    () => visoraApi.triggerSosAlert({ type: 'medical', confirmedByUser: false }, 'res-token'),
+    (err) => err.message.includes('Explicit confirmation is required'),
+  );
+
+  const triggered = await visoraApi.triggerSosAlert(
+    { type: 'medical', flatNumber: 'A-101', confirmedByUser: true },
+    'res-token',
+    {
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            confirmed: true,
+            message: 'SOS alert submitted successfully.',
+            alert: { id: 'sos1', status: 'active', type: 'medical' },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+    },
+  );
+  assert.equal(triggered.confirmed, true);
+  assert.equal(triggered.alert.status, 'active');
+});

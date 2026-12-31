@@ -293,6 +293,37 @@ export const visoraApi = {
     }
     return data;
   },
+  listSosAlerts: (options = {}) =>
+    requestWithRetry('/api/sos', { method: 'GET', ...options }),
+  triggerSosAlert: async (payload, token, options = {}) => {
+    if (payload?.confirmedByUser !== true) {
+      throw new ApiError('Explicit confirmation is required to send an SOS alert.');
+    }
+    const data = await requestWithRetry('/api/sos', {
+      method: 'POST',
+      body: payload,
+      token,
+      maxRetries: 0,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.alert?.id) {
+      throw new ApiError('Database did not confirm SOS alert submission.');
+    }
+    return data;
+  },
+  updateSosStatus: async (id, payload, token, options = {}) => {
+    const data = await requestWithRetry(`/api/sos/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: payload,
+      token,
+      maxRetries: 1,
+      ...options,
+    });
+    if (data?.confirmed !== true || !data?.alert?.id) {
+      throw new ApiError('Database did not confirm SOS status update.');
+    }
+    return data;
+  },
   registerAccount: async (payload, options = {}) => {
     const data = await requestWithRetry('/api/auth/register', {
       method: 'POST',

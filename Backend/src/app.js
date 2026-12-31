@@ -1,4 +1,5 @@
 import { hasPermission } from './auth/roles.js';
+import { EMERGENCY_CONTACTS } from './services/sosStore.js';
 import { readJsonBody, sendJson } from './utils/http.js';
 import { signJwt, verifyJwt } from './utils/jwt.js';
 
@@ -18,6 +19,7 @@ export function createRequestHandler({
   notificationService,
   securityLogStore,
   feedbackStore,
+  sosStore,
   startedAt = Date.now(),
   getPort = () => config.port,
 }) {
@@ -80,13 +82,14 @@ export function createRequestHandler({
         );
       }
 
-      // Guard all visitor, dashboard, notification, security, feedback, auth, and admin API routes when database is disconnected
+      // Guard all visitor, dashboard, notification, security, feedback, sos, auth, and admin API routes when database is disconnected
       if (
         (pathname.startsWith('/api/visitors') ||
           pathname.startsWith('/api/dashboard') ||
           pathname.startsWith('/api/notifications') ||
           pathname.startsWith('/api/security') ||
           pathname.startsWith('/api/feedback') ||
+          pathname.startsWith('/api/sos') ||
           pathname.startsWith('/api/auth') ||
           pathname.startsWith('/api/admin')) &&
         !dbManager.isConnected()
@@ -258,6 +261,106 @@ export function createRequestHandler({
         const toDate = url.searchParams.get('toDate') || undefined;
         const visitors = await store.list({ status, q, fromDate, toDate });
         return sendJson(res, 200, { count: visitors.length, visitors }, corsOrigin);
+      }
+
+      // Emergency SOS routes (/api/sos)
+      if (pathname.startsWith('/api/sos')) {
+        if (req.method === 'GET' && pathname === '/api/sos') {
+          const alerts = sosStore ? await sosStore.list() : [];
+          return sendJson(
+            res,
+            200,
+            { count: alerts.length, alerts, contacts: EMERGENCY_CONTACTS },
+            corsOrigin,
+          );
+        }
+
+        let claims = null;
+        try {
+          claims = authenticateRequest(req, config.jwt.secret);
+        } catch {
+          claims = null;
+        }
+        if (!claims) {
+          return sendJson(
+            res,
+            401,
+            { error: 'Authentication required for SOS emergency actions.' },
+            corsOrigin,
+          );
+        }
+        const role = claims.role || 'resident';
+        const actor = claims.email || claims.name || claims.sub || 'resident';
+
+        if (req.method === 'POST' && pathname === '/api/sos') {
+          const body = await readJsonBody(req);
+          const alert = await sosStore.trigger({
+            type: body?.type,
+            message: body?.message,
+            flatNumber: body?.flatNumber,
+            confirmedByUser: body?.confirmedByUser,
+            triggeredBy: actor,
+            triggeredByRole: role,
+          });
+          if (securityLogStore) {
+            await securityLogStore.recordAction({
+              action: 'sos_triggered',
+              flatNumber: alert.flatNumber,
+              details: `SOS [${alert.type.toUpperCase()}] ${alert.message || 'Emergency alert'}`,
+              performedBy: actor,
+              performedByRole: role,
+            });
+          }
+          if (notificationService) {
+            await notificationService.notify({
+              type: 'sos_alert',
+              title: `SOS Emergency (${alert.type.toUpperCase()})`,
+              message: `${actor} triggered SOS${alert.flatNumber ? ` at Flat ${alert.flatNumber}` : ''}`,
+              flatNumber: alert.flatNumber,
+            });
+          }
+          return sendJson(
+            res,
+            201,
+            {
+              confirmed: true,
+              message: 'SOS alert submitted successfully. Security has been notified.',
+              alert,
+            },
+            corsOrigin,
+          );
+        }
+
+        const sosStatusMatch = pathname.match(/^\/api\/sos\/([^/]+)\/status$/);
+        if (sosStatusMatch && req.method === 'PATCH') {
+          if (!hasPermission(role, 'sos:manage')) {
+            return sendJson(
+              res,
+              403,
+              { error: `Access denied: ${role} role cannot update SOS alert status.` },
+              corsOrigin,
+            );
+          }
+          const body = await readJsonBody(req);
+          const updated = await sosStore.updateStatus(decodeURIComponent(sosStatusMatch[1]), {
+            status: body?.status,
+            responderNotes: body?.responderNotes,
+            respondedBy: actor,
+          });
+          if (!updated) {
+            return sendJson(res, 404, { error: 'SOS alert not found.' }, corsOrigin);
+          }
+          return sendJson(
+            res,
+            200,
+            {
+              confirmed: true,
+              message: `SOS alert marked as ${updated.status}.`,
+              alert: updated,
+            },
+            corsOrigin,
+          );
+        }
       }
 
       // Complaints & Feedback routes (/api/feedback)

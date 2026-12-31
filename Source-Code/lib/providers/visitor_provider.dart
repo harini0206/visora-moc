@@ -6,6 +6,7 @@ import '../core/api_config.dart';
 import '../models/app_notification.dart';
 import '../models/feedback_entry.dart';
 import '../models/security_models.dart';
+import '../models/sos_alert.dart';
 import '../models/user_session.dart';
 import '../models/visitor_entry.dart';
 import '../services/api_client.dart';
@@ -32,6 +33,7 @@ class VisitorProvider extends ChangeNotifier {
   final List<SecurityAuditLog> _securityLogs = [];
   final List<SuspiciousActivityReport> _suspiciousReports = [];
   final List<FeedbackEntry> _feedbackEntries = [];
+  final List<SosAlert> _sosAlerts = [];
   String? _lastNotificationStatus;
   bool _isLoading = true;
   bool _isTestingConnection = false;
@@ -72,7 +74,84 @@ class VisitorProvider extends ChangeNotifier {
   List<SecurityAuditLog> get securityLogs => List.unmodifiable(_securityLogs);
   List<SuspiciousActivityReport> get suspiciousReports => List.unmodifiable(_suspiciousReports);
   List<FeedbackEntry> get feedbackEntries => List.unmodifiable(_feedbackEntries);
+  List<SosAlert> get sosAlerts => List.unmodifiable(_sosAlerts);
   int get unreadNotificationCount => _notifications.where((n) => !n.read).length;
+
+  Future<SosAlert> triggerSosAlert({
+    required SosType type,
+    required bool confirmedByUser,
+    String message = '',
+    String flatNumber = '',
+  }) async {
+    if (!confirmedByUser) {
+      throw const ApiException('Explicit user confirmation is required to send an SOS alert.');
+    }
+
+    if (useRemoteBackend) {
+      final created = await _apiClient.triggerSosAlert(
+        type: type,
+        confirmedByUser: confirmedByUser,
+        message: message,
+        flatNumber: flatNumber,
+      );
+      _sosAlerts.insert(0, created);
+      notifyListeners();
+      return created;
+    }
+
+    final alert = SosAlert(
+      id: 'sos-${DateTime.now().microsecondsSinceEpoch}',
+      type: type,
+      status: SosStatus.active,
+      triggeredBy: _actorIdentity,
+      createdAt: DateTime.now(),
+      message: message.trim(),
+      flatNumber: flatNumber.trim().toUpperCase(),
+    );
+    _sosAlerts.insert(0, alert);
+    _recordSecurityAudit(
+      action: 'sos_triggered',
+      flatNumber: alert.flatNumber,
+      details: 'SOS [${type.label}] ${alert.message}',
+    );
+    notifyListeners();
+    return alert;
+  }
+
+  Future<SosAlert> updateSosStatus({
+    required String id,
+    required SosStatus status,
+    String responderNotes = '',
+  }) async {
+    if (!activeRole.canCheckInOut) {
+      throw const ApiException('Access denied: only security guards or admins can update SOS status.');
+    }
+
+    if (useRemoteBackend) {
+      final updated = await _apiClient.updateSosStatus(
+        id: id,
+        status: status,
+        responderNotes: responderNotes,
+      );
+      final idx = _sosAlerts.indexWhere((a) => a.id == id);
+      if (idx != -1) _sosAlerts[idx] = updated;
+      notifyListeners();
+      return updated;
+    }
+
+    final idx = _sosAlerts.indexWhere((a) => a.id == id);
+    if (idx == -1) {
+      throw const ApiException('SOS alert not found.');
+    }
+    final updated = _sosAlerts[idx].copyWith(
+      status: status,
+      responderNotes: responderNotes.trim(),
+      respondedBy: _actorIdentity,
+    );
+    _sosAlerts[idx] = updated;
+    notifyListeners();
+    return updated;
+  }
 
   Future<FeedbackEntry> submitFeedback({
     required FeedbackCategory category,

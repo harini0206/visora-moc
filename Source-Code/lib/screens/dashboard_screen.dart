@@ -9,6 +9,7 @@ import 'feedback_screen.dart';
 import 'login_screen.dart';
 import 'notifications_screen.dart';
 import 'qr_scanner_screen.dart';
+import 'sos_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({
@@ -235,6 +236,22 @@ class DashboardScreen extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.feedback_outlined),
                     label: const Text('Feedback'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SosScreen(provider: provider),
+                        ),
+                      );
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.red.shade600,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                    icon: const Icon(Icons.sos),
+                    label: const Text('SOS'),
                   ),
                 ],
               ),
