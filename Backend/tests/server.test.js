@@ -1036,6 +1036,21 @@ test('prevents duplicate check-ins, invalid check-outs, and calculates visit dur
       headers: authHeader,
     });
     assert.equal(dupOutRes.status, 400);
+
+    // 6. History search and date filter query params
+    const filteredRes = await fetch(
+      `${baseUrl}/api/visitors?status=checkedOut&q=${encodeURIComponent('Timed Guest')}&fromDate=2020-01-01&toDate=2035-12-31`,
+    );
+    assert.equal(filteredRes.status, 200);
+    const filteredJson = await filteredRes.json();
+    assert.equal(filteredJson.count, 1);
+    assert.equal(filteredJson.visitors[0].id, visitor.id);
+
+    const outOfRangeRes = await fetch(
+      `${baseUrl}/api/visitors?fromDate=2010-01-01&toDate=2010-12-31`,
+    );
+    assert.equal(outOfRangeRes.status, 200);
+    assert.equal((await outOfRangeRes.json()).count, 0);
   } finally {
     await closeAll();
   }

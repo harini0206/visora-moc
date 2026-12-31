@@ -25,6 +25,12 @@ export default function App() {
   const [visitorNotes, setVisitorNotes] = useState('');
   const [visitorStatusMsg, setVisitorStatusMsg] = useState(null);
 
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyStatus, setHistoryStatus] = useState('');
+  const [historyFromDate, setHistoryFromDate] = useState('');
+  const [historyToDate, setHistoryToDate] = useState('');
+  const [selectedVisitor, setSelectedVisitor] = useState(null);
+
   const [acctName, setAcctName] = useState('');
   const [acctEmail, setAcctEmail] = useState('');
   const [acctPhone, setAcctPhone] = useState('');
@@ -44,12 +50,17 @@ export default function App() {
   const [resetNewPassword, setResetNewPassword] = useState('');
   const [resetStatus, setResetStatus] = useState(null);
 
-  async function refreshVisitors() {
+  async function refreshVisitors(overrides = {}) {
     setLoading(true);
     setError('');
     try {
+      const q = overrides.q !== undefined ? overrides.q : historyQuery;
+      const status = overrides.status !== undefined ? overrides.status : historyStatus;
+      const fromDate = overrides.fromDate !== undefined ? overrides.fromDate : historyFromDate;
+      const toDate = overrides.toDate !== undefined ? overrides.toDate : historyToDate;
+
       const [listData, summaryData] = await Promise.all([
-        visoraApi.listVisitors(),
+        visoraApi.listVisitors({ q, status, fromDate, toDate }),
         visoraApi.getDashboardSummary(),
       ]);
       setVisitors(listData.visitors || []);
@@ -460,8 +471,73 @@ export default function App() {
 
       <div className="card">
         <h3 style={{ marginTop: 0 }}>
-          Visitor Log ({visitors.length}) {loading ? '• Loading...' : ''}
+          Visitor History ({visitors.length}) {loading ? '• Loading...' : ''}
         </h3>
+        <div className="row" style={{ marginBottom: 14 }}>
+          <input
+            style={{ flex: 1, minWidth: 200 }}
+            placeholder="Search name, resident, flat, phone, or VIS code..."
+            value={historyQuery}
+            onChange={(e) => setHistoryQuery(e.target.value)}
+          />
+          <select value={historyStatus} onChange={(e) => setHistoryStatus(e.target.value)}>
+            <option value="">All Statuses</option>
+            <option value="expected">Expected</option>
+            <option value="approved">Approved</option>
+            <option value="rejected">Rejected</option>
+            <option value="checkedIn">Inside</option>
+            <option value="checkedOut">Checked Out</option>
+          </select>
+          <input
+            type="date"
+            value={historyFromDate}
+            onChange={(e) => setHistoryFromDate(e.target.value)}
+            title="From Date"
+          />
+          <input
+            type="date"
+            value={historyToDate}
+            onChange={(e) => setHistoryToDate(e.target.value)}
+            title="To Date"
+          />
+          <button type="button" onClick={() => refreshVisitors()}>
+            Apply Filters
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setHistoryQuery('');
+              setHistoryStatus('');
+              setHistoryFromDate('');
+              setHistoryToDate('');
+              refreshVisitors({ q: '', status: '', fromDate: '', toDate: '' });
+            }}
+          >
+            Clear
+          </button>
+        </div>
+        {selectedVisitor && (
+          <div className="card" style={{ background: '#f8fafc', marginBottom: 12 }}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <strong>
+                Detail: {selectedVisitor.visitorName} ({selectedVisitor.passCode})
+              </strong>
+              <button type="button" onClick={() => setSelectedVisitor(null)}>
+                Close
+              </button>
+            </div>
+            <p style={{ margin: '8px 0 0', fontSize: 13 }}>
+              Status: {selectedVisitor.status} • Resident: {selectedVisitor.residentName || '—'} (Flat{' '}
+              {selectedVisitor.flatNumber}) • Phone: {selectedVisitor.phone} • Purpose:{' '}
+              {selectedVisitor.purpose}
+              {selectedVisitor.approvalRemarks ? ` • Remarks: ${selectedVisitor.approvalRemarks}` : ''}
+              {selectedVisitor.visitDurationMinutes !== undefined
+                ? ` • Duration: ${selectedVisitor.visitDurationMinutes}m`
+                : ''}
+            </p>
+          </div>
+        )}
         {visitors.map((v) => (
           <div
             key={v.id}
@@ -481,6 +557,9 @@ export default function App() {
                 : ''}
             </div>
             <div className="row">
+              <button type="button" onClick={() => setSelectedVisitor(v)}>
+                Details
+              </button>
               {v.status === 'expected' &&
                 (authSession?.user?.role === 'resident' ||
                   authSession?.user?.role === 'admin') && (

@@ -224,11 +224,13 @@ export function createRequestHandler({
         return sendJson(res, 200, { summary }, corsOrigin);
       }
 
-      // List visitors
+      // List visitors (with status, search query, and date filters)
       if (req.method === 'GET' && pathname === '/api/visitors') {
         const status = url.searchParams.get('status') || undefined;
         const q = url.searchParams.get('q') || undefined;
-        const visitors = await store.list({ status, q });
+        const fromDate = url.searchParams.get('fromDate') || undefined;
+        const toDate = url.searchParams.get('toDate') || undefined;
+        const visitors = await store.list({ status, q, fromDate, toDate });
         return sendJson(res, 200, { count: visitors.length, visitors }, corsOrigin);
       }
 

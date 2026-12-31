@@ -28,6 +28,8 @@ class VisitorProvider extends ChangeNotifier {
   DashboardSummary? _remoteSummary;
   String _searchQuery = '';
   VisitorStatus? _statusFilter;
+  DateTime? _fromDateFilter;
+  DateTime? _toDateFilter;
   UserSession? _session;
   UserRole _previewRole = UserRole.admin;
 
@@ -50,6 +52,8 @@ class VisitorProvider extends ChangeNotifier {
   BackendHealthResult? get lastHealthResult => _lastHealthResult;
   String get searchQuery => _searchQuery;
   VisitorStatus? get statusFilter => _statusFilter;
+  DateTime? get fromDateFilter => _fromDateFilter;
+  DateTime? get toDateFilter => _toDateFilter;
 
   List<VisitorEntry> get allVisitors => List.unmodifiable(_visitors);
 
@@ -63,14 +67,30 @@ class VisitorProvider extends ChangeNotifier {
 
   List<VisitorEntry> get filteredVisitors {
     final q = _searchQuery.trim().toLowerCase();
+    final fromStart = _fromDateFilter != null
+        ? DateTime(_fromDateFilter!.year, _fromDateFilter!.month, _fromDateFilter!.day)
+        : null;
+    final toEnd = _toDateFilter != null
+        ? DateTime(_toDateFilter!.year, _toDateFilter!.month, _toDateFilter!.day, 23, 59, 59, 999)
+        : null;
+
     return _visitors.where((v) {
       final matchesStatus = _statusFilter == null || v.status == _statusFilter;
       if (!matchesStatus) return false;
+
+      if (fromStart != null || toEnd != null) {
+        final target = v.entryDate ?? v.createdAt;
+        if (fromStart != null && target.isBefore(fromStart)) return false;
+        if (toEnd != null && target.isAfter(toEnd)) return false;
+      }
+
       if (q.isEmpty) return true;
       return v.visitorName.toLowerCase().contains(q) ||
           v.flatNumber.toLowerCase().contains(q) ||
+          v.residentName.toLowerCase().contains(q) ||
           v.phone.toLowerCase().contains(q) ||
-          v.passCode.toLowerCase().contains(q);
+          v.passCode.toLowerCase().contains(q) ||
+          v.purpose.label.toLowerCase().contains(q);
     }).toList();
   }
 
@@ -165,6 +185,20 @@ class VisitorProvider extends ChangeNotifier {
 
   void setStatusFilter(VisitorStatus? status) {
     _statusFilter = status;
+    notifyListeners();
+  }
+
+  void setDateRangeFilter({DateTime? from, DateTime? to}) {
+    _fromDateFilter = from;
+    _toDateFilter = to;
+    notifyListeners();
+  }
+
+  void clearFilters() {
+    _searchQuery = '';
+    _statusFilter = null;
+    _fromDateFilter = null;
+    _toDateFilter = null;
     notifyListeners();
   }
 

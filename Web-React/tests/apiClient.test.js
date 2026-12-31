@@ -307,3 +307,24 @@ test('checkInVisitor and checkOutVisitor require DB confirmation and handle 409 
     (err) => err.statusCode === 409 && err.message.includes('Duplicate check-in'),
   );
 });
+
+test('listVisitors passes search, status, fromDate, and toDate query parameters', async () => {
+  let requestedUrl = '';
+  const data = await visoraApi.listVisitors(
+    { q: 'A-204', status: 'checkedOut', fromDate: '2026-12-01', toDate: '2026-12-31' },
+    {
+      fetchImpl: async (url) => {
+        requestedUrl = url;
+        return new Response(JSON.stringify({ count: 1, visitors: [{ id: 'v1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    },
+  );
+  assert.equal(data.count, 1);
+  assert.ok(requestedUrl.includes('q=A-204'));
+  assert.ok(requestedUrl.includes('status=checkedOut'));
+  assert.ok(requestedUrl.includes('fromDate=2026-12-01'));
+  assert.ok(requestedUrl.includes('toDate=2026-12-31'));
+});

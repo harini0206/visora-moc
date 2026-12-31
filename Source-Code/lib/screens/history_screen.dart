@@ -4,11 +4,36 @@ import '../models/visitor_entry.dart';
 import '../providers/visitor_provider.dart';
 import '../widgets/approval_dialog.dart';
 import '../widgets/visitor_card.dart';
+import 'visitor_detail_screen.dart';
 
 class HistoryScreen extends StatelessWidget {
   const HistoryScreen({super.key, required this.provider});
 
   final VisitorProvider provider;
+
+  String _formatDate(DateTime? dt) {
+    if (dt == null) return 'Any';
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  Future<void> _pickDate(BuildContext context, {required bool isFrom}) async {
+    final initial = (isFrom ? provider.fromDateFilter : provider.toDateFilter) ?? DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (picked == null) return;
+    if (isFrom) {
+      provider.setDateRangeFilter(from: picked, to: provider.toDateFilter);
+    } else {
+      provider.setDateRangeFilter(from: provider.fromDateFilter, to: picked);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -19,24 +44,73 @@ class HistoryScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
       children: [
-        Text(
-          'Visitor Log',
-          style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Search by name, flat number, phone, or gate pass code.',
-          style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Visitor Log',
+                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Search, filter by date & status, or tap any record for details.',
+                    style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Reload from database',
+              onPressed: provider.refreshDashboard,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
         ),
         const SizedBox(height: 16),
         TextField(
           onChanged: provider.setSearchQuery,
           decoration: const InputDecoration(
-            hintText: 'Search visitors, flats (e.g. A-204), or VIS code...',
+            hintText: 'Search visitor, resident, flat (A-204), phone, or VIS code...',
             prefixIcon: Icon(Icons.search),
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => _pickDate(context, isFrom: true),
+              icon: const Icon(Icons.date_range, size: 17),
+              label: Text('From: ${_formatDate(provider.fromDateFilter)}'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _pickDate(context, isFrom: false),
+              icon: const Icon(Icons.date_range, size: 17),
+              label: Text('To: ${_formatDate(provider.toDateFilter)}'),
+            ),
+            ActionChip(
+              label: const Text('Today'),
+              onPressed: () {
+                final now = DateTime.now();
+                provider.setDateRangeFilter(from: now, to: now);
+              },
+            ),
+            if (provider.fromDateFilter != null ||
+                provider.toDateFilter != null ||
+                provider.statusFilter != null ||
+                provider.searchQuery.isNotEmpty)
+              TextButton(
+                onPressed: provider.clearFilters,
+                child: const Text('Clear Filters'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
@@ -83,6 +157,13 @@ class HistoryScreen extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 12),
               child: VisitorCard(
                 entry: entry,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => VisitorDetailScreen(entry: entry),
+                    ),
+                  );
+                },
                 onApprove: provider.activeRole.canApproveOrReject &&
                         entry.status == VisitorStatus.expected
                     ? () async {

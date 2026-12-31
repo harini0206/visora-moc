@@ -7,6 +7,7 @@ class VisitorCard extends StatelessWidget {
   const VisitorCard({
     super.key,
     required this.entry,
+    this.onTap,
     this.onApprove,
     this.onReject,
     this.onCheckIn,
@@ -15,6 +16,7 @@ class VisitorCard extends StatelessWidget {
   });
 
   final VisitorEntry entry;
+  final VoidCallback? onTap;
   final VoidCallback? onApprove;
   final VoidCallback? onReject;
   final VoidCallback? onCheckIn;
@@ -29,8 +31,11 @@ class VisitorCard extends StatelessWidget {
 
     return Card(
       margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -148,6 +153,7 @@ class VisitorCard extends StatelessWidget {
             ],
           ],
         ),
+      ),
       ),
     );
   }

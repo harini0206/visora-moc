@@ -116,10 +116,17 @@ class VisoraApiClient {
     return DashboardSummary.fromJson(summary);
   }
 
-  Future<List<VisitorEntry>> fetchVisitors({String? status, String? query}) async {
+  Future<List<VisitorEntry>> fetchVisitors({
+    String? status,
+    String? query,
+    DateTime? fromDate,
+    DateTime? toDate,
+  }) async {
     final params = <String, String>{};
     if (status != null && status.isNotEmpty) params['status'] = status;
     if (query != null && query.trim().isNotEmpty) params['q'] = query.trim();
+    if (fromDate != null) params['fromDate'] = fromDate.toIso8601String().substring(0, 10);
+    if (toDate != null) params['toDate'] = toDate.toIso8601String().substring(0, 10);
 
     final response = await _sendWithRetry(
       method: 'GET',

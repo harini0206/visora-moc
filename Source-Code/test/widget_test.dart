@@ -15,7 +15,9 @@ import 'package:rainwater_calculator/screens/admin_screen.dart';
 import 'package:rainwater_calculator/screens/create_account_screen.dart';
 import 'package:rainwater_calculator/screens/forgot_password_screen.dart';
 import 'package:rainwater_calculator/screens/login_screen.dart';
+import 'package:rainwater_calculator/screens/visitor_detail_screen.dart';
 import 'package:rainwater_calculator/services/api_client.dart';
+import 'package:rainwater_calculator/widgets/visitor_card.dart';
 
 void main() {
   setUp(() {
@@ -367,5 +369,57 @@ void main() {
       () => provider.checkOutVisitor(entry.id),
       throwsA(isA<ApiException>()),
     );
+  });
+
+  testWidgets('HistoryScreen filters by search/date, persists across restart, and opens VisitorDetailScreen',
+      (tester) async {
+    final provider = VisitorProvider();
+    await provider.init();
+
+    await provider.addVisitor(
+      visitorName: 'Vikram Rao',
+      phone: '9876543210',
+      flatNumber: 'E-505',
+      residentName: 'Harini S',
+      purpose: VisitorPurpose.service,
+      entryDate: DateTime(2026, 12, 31),
+      notes: 'AC Maintenance',
+      checkInNow: true,
+    );
+
+    // Simulate app restart with a fresh provider loading persisted data
+    final restartedProvider = VisitorProvider();
+    await restartedProvider.init();
+
+    await tester.pumpWidget(VisoraApp(provider: restartedProvider));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Log'));
+    await tester.pumpAndSettle();
+
+    // Filter by search query
+    await tester.enterText(find.byType(TextField).first, 'Vikram Rao');
+    await tester.pumpAndSettle();
+    final cardTitle = find.descendant(
+      of: find.byType(VisitorCard),
+      matching: find.text('Vikram Rao'),
+    );
+    expect(cardTitle, findsOneWidget);
+
+    // Filter by date range that includes 2026-12-31
+    restartedProvider.setDateRangeFilter(
+      from: DateTime(2026, 12, 30),
+      to: DateTime(2026, 12, 31),
+    );
+    await tester.pumpAndSettle();
+    expect(cardTitle, findsOneWidget);
+
+    // Tap visitor card to open VisitorDetailScreen
+    await tester.tap(cardTitle);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(VisitorDetailScreen), findsOneWidget);
+    expect(find.text('AC Maintenance'), findsOneWidget);
+    expect(find.text('Harini S'), findsOneWidget);
   });
 }

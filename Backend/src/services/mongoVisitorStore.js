@@ -12,7 +12,7 @@ export class MongoVisitorStore {
     return this.dbManager.getCollection('visitors');
   }
 
-  async list({ status, q } = {}) {
+  async list({ status, q, fromDate, toDate } = {}) {
     const filter = {};
     if (status && VALID_STATUSES.has(status)) {
       filter.status = status;
@@ -23,14 +23,33 @@ export class MongoVisitorStore {
       filter.$or = [
         { visitorName: regex },
         { flatNumber: regex },
+        { residentName: regex },
         { phone: regex },
         { passCode: regex },
+        { purpose: regex },
+        { notes: regex },
       ];
     }
-    return this.#collection()
+
+    const docs = await this.#collection()
       .find(filter, { projection: { _id: 0 } })
       .sort({ createdAt: -1 })
       .toArray();
+
+    if (!fromDate && !toDate) {
+      return docs;
+    }
+
+    const fromMs = fromDate ? Date.parse(`${String(fromDate).slice(0, 10)}T00:00:00.000Z`) : null;
+    const toMs = toDate ? Date.parse(`${String(toDate).slice(0, 10)}T23:59:59.999Z`) : null;
+
+    return docs.filter((v) => {
+      const targetMs = Date.parse(v.entryDate || v.createdAt || '');
+      if (Number.isNaN(targetMs)) return false;
+      if (fromMs !== null && !Number.isNaN(fromMs) && targetMs < fromMs) return false;
+      if (toMs !== null && !Number.isNaN(toMs) && targetMs > toMs) return false;
+      return true;
+    });
   }
 
   async findById(id) {
